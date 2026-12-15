@@ -112,12 +112,13 @@ document.addEventListener('submit', event => {
   if (f.id === 'importLab') return uploadLab(f);
   run(async () => {
     const values = Object.fromEntries(new FormData(f));
-    for (const key of ['Minutes', 'Points']) if (key in values) values[key] = Number(values[key]);
+      for (const key of ['Minutes', 'Points', 'CPU', 'RAM']) if (key in values) values[key] = Number(values[key]);
     if (f.id === 'submit') values.ID = boardID;
     await request(f.id === 'signin' ? 'login' : f.id, values);
     f.reset();
     $('modal').close();
     if (f.id === 'submit') notice('Flag accepted! Points awarded.');
+      if (f.id === 'resources') notice('VM resources saved for both teams.');
     await refresh();
   });
 });
@@ -127,6 +128,7 @@ document.addEventListener('click', event => {
   if (btn.id === 'close') return $('modal').close();
   if (btn.id === 'custom') return custom();
   if (btn.id === 'import') return importLab();
+  if (btn.id === 'editResources') return editResources();
   if (btn.id === 'disconnect') return disconnect();
   if (btn.dataset.rotate) return run(async () => {
     if (!confirm('Sign out everyone on this team and replace their code?')) return;

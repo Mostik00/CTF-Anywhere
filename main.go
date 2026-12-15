@@ -86,6 +86,8 @@ CREATE TABLE IF NOT EXISTS challenge(id INTEGER PRIMARY KEY,title TEXT UNIQUE CO
 CREATE TABLE IF NOT EXISTS solve(team INTEGER REFERENCES team(id),challenge INTEGER REFERENCES challenge(id),solved INTEGER, PRIMARY KEY(team,challenge));
 CREATE TABLE IF NOT EXISTS media(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sha TEXT,bytes INTEGER);
 CREATE TABLE IF NOT EXISTS media_source(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sha TEXT,cpu INTEGER,ram INTEGER);
+CREATE TABLE IF NOT EXISTS vm_resources(id INTEGER PRIMARY KEY CHECK(id=1),cpu INTEGER NOT NULL,ram INTEGER NOT NULL);
+INSERT OR IGNORE INTO vm_resources VALUES(1,1,384);
 `
 
 func (a *app) seed() error {
@@ -124,7 +126,7 @@ func (a *app) handler() http.Handler {
 	mux.Handle("GET /", http.FileServer(http.FS(files)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")

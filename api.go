@@ -9,6 +9,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+
+	"github.com/Mostik00/CTF-Anywhere/internal/guest"
 )
 
 type bucket struct {
@@ -18,6 +20,7 @@ type bucket struct {
 type input struct {
 	Code, Name, Title, Body, Flag string
 	Minutes, Points, ID, Cell     int
+	CPU, RAM                      int
 }
 type team struct {
 	ID, Rank     int
@@ -210,11 +213,12 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			fail(403, "Join a team during play to use the console")
 			return
 		}
-		if in.Name != "kali" && in.Name != "serial" {
+		path := endpoint(in.Name)
+		if path == "" {
 			fail(400, "Unknown console")
 			return
 		}
-		if in.Name == "serial" && !a.socketExists(me, "vm/serial") || in.Name == "kali" && !a.socketExists(me, "kali/shell") {
+		if !a.socketExists(me, path) {
 			fail(503, "Console unavailable. Check the worker or start the VM.")
 			return
 		}
@@ -316,6 +320,33 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch action {
+		case "resources":
+			if (phase != "lobby" && phase != "paused") || a.uploading {
+				fail(409, "Edit resources in the lobby or while paused, after the upload finishes")
+				return
+			}
+			m, err := a.medium()
+			if internal(err) {
+				return
+			}
+			if m == nil || a.mediaDir == "" || len(a.labs) == 0 {
+				fail(409, "Import a VM lab first")
+				return
+			}
+			m.Resources = guest.Resources{CPU: in.CPU, RAM: in.RAM}
+			if !m.Resources.Fits(m.Limit) {
+				fail(400, "Choose CPU and RAM within the available limits")
+				return
+			}
+			for i := range a.labs {
+				if status, err := a.vm(i+1, "check", m); err != nil || status != "ready" {
+					fail(409, "Both VM workers must be online, powered off and able to fit these settings")
+					return
+				}
+			}
+			if _, err = a.db.Exec("UPDATE vm_resources SET cpu=?,ram=? WHERE id=1", in.CPU, in.RAM); internal(err) {
+				return
+			}
 		case "rotate":
 			if phase == "ended" || in.ID <= 0 {
 				fail(409, "Cannot change this code")
@@ -402,8 +433,8 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				}
 				if m != nil {
 					for slot := 1; slot <= count; slot++ {
-						if a.vmState(slot) == "offline" {
-							fail(503, "VM worker unavailable")
+						if status, err := a.vm(slot, "check", m); err != nil || status != "ready" {
+							fail(503, "Check the VM workers and guest resource limits before starting")
 							return
 						}
 					}

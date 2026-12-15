@@ -1,5 +1,29 @@
 'use strict';
-let socket, term, upload;
+let socket, term, upload, display, generation = 0;
+
+function allocation(r) {
+  return (r.CPU || '?') + ' vCPU · ' + (r.RAM || '?') + ' MiB';
+}
+
+function editResources() {
+  const {Limit, Resources, Source} = state.Media;
+  const options = (max, step, start, chosen) => {
+    let html = '';
+    for (let n=start; n<=max; n+=step) html += '<option' + (n===chosen?' selected':'') + '>' + n + '</option>';
+    return html;
+  };
+  $('content').innerHTML = '<h2>VM resources</h2><p>Each team gets the same allocation. Both VMs must be off to save changes.</p>' +
+    (Source && (Source.CPU || Source.RAM) ? '<small>Appliance request · ' + allocation(Source) + '</small>' : '') +
+    '<form id="resources"><div class="resource-grid"><label>vCPUs<select required name="CPU">' + options(Limit.CPU,1,1,Resources.CPU) +
+    '</select></label><label>RAM (MiB)<select required name="RAM">' + options(Limit.RAM,128,256,Resources.RAM) +
+    '</select></label></div><output></output><button>Save resources</button></form>';
+  const f = $('resources');
+  f.onchange = () => {
+    f.querySelector('output').textContent = 'Two guests · ' + 2*f.elements.CPU.value + ' vCPUs · ' + 2*f.elements.RAM.value + ' MiB plus worker overhead';
+  };
+  f.onchange();
+  $('modal').showModal();
+}
 function renderLabs(s, changed) {
   if (changed) disconnect();
   const admin = s.Me === 0;
@@ -14,7 +38,11 @@ function renderLabs(s, changed) {
       (s.Workspace ? 'Available to players during play' : 'Disabled') +
       '</small></div><div class="strip"><b>VM or live ISO</b><small>' + info + '</small>' +
       (s.Phase === 'lobby' && s.VMWorker ? '<button class="ghost" id="import">' + (m ? 'Replace image' : '+ Import VM / ISO') + '</button>' : '') +
-      '</div>' + (src && (src.CPU || src.RAM) ? '<p>Appliance settings · ' + (src.CPU || '?') + ' vCPU · ' + (src.RAM || '?') + ' MiB. This demo uses 1 vCPU and 384 MiB per guest.</p>' : '') +
+      '</div>' + (src && (src.CPU || src.RAM) ? '<p>Appliance request · ' + allocation(src) + '</p>' : '') +
+      (m ? '<div class="strip"><small class="assigned">Per team · ' + allocation(m.Resources) + '</small>' +
+        (s.VMWorker && ['lobby','paused'].includes(s.Phase) ? '<button class="ghost" id="editResources">VM resources</button>' : '') +
+        '</div>' + (m.Limit.RAM < 256 ? '<p>Insufficient Docker memory for two guest slots.</p>' :
+          src && (src.RAM > m.Resources.RAM || src.CPU > m.Resources.CPU) ? '<p>This appliance requests more resources than assigned. Check the guest requirements before play.</p>' : '') : '') +
       (m ? '<details><summary>Image SHA-256</summary>' + (src ? '<small>' + (src.Kind === 'ovf' ? 'Companion disk' : 'Uploaded file') + '</small><code>' + escapeText(src.SHA) + '</code><small>Converted template</small>' : '') + '<code>' + escapeText(m.SHA) + '</code></details>' : '') +
       (!s.Workspace || !s.VMWorker ? '<p>For interactive labs, run both commands in the project folder.</p><code>docker compose -f compose.yaml -f compose.labs.yaml build</code><code>docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never</code>' : '');
     return;
@@ -24,18 +52,23 @@ function renderLabs(s, changed) {
   const live = powered || s.VMState === 'verifying';
   slot.innerHTML = '<div class="eyebrow">TEAM WORKSPACE</div>' +
     (s.Workspace ? '<div class="strip"><button data-console="kali">Open Kali terminal</button><small>3 shells per team · Shared temporary files</small></div><p>Run <kbd>lab</kbd> to play Lights out. Files disappear when the workspace restarts.</p>' : '') +
-    (m ? '<div class="strip"><b>Private VM</b><small>' + info + ' · ' + escapeText(s.VMState || 'offline') + '</small>' +
+    (m ? '<div class="strip"><b>Private VM</b><small>' + info + ' · ' + allocation(m.Resources) + ' · ' + escapeText(s.VMState || 'offline') + '</small>' +
       (s.VMWorker ? (live ?
-        (powered ? '<button class="ghost" data-console="serial">Serial console</button>' : '') +
+        (powered ? '<button data-console="display">Graphical console</button><button class="ghost" data-console="serial">Serial console</button>' : '') +
         '<button class="ghost" data-action="reset">Reset VM</button><button class="ghost" data-action="shutdown">Power off</button>' :
         '<button data-action="boot">Start VM</button>') : '') +
       '</div><p>' + (s.VMState === 'failed' ? 'Boot failed. Ask the organizer to check the image and VM worker logs.' :
-       'Allow time for the guest to boot. Press Enter in the shared serial console or try <kbd>lab web /</kbd> in Kali for a guest website.') + '</p>' : '');
+       'Use the graphical console for the boot screen and keyboard. Serial requires COM1 output. For a guest website, try <kbd>lab web /</kbd> in Kali.') + '</p>' : '');
 }
 
 function disconnect() {
+  generation++;
+  if (document.fullscreenElement === $('console')) document.exitFullscreen().catch(()=>{});
   const old = socket;
   socket = null;
+  if (display) display.disconnect();
+  display = null;
+  $('display').replaceChildren();
   if (old) old.close();
   if (term) term.dispose();
   term = null;
@@ -45,14 +78,42 @@ function disconnect() {
 
 async function connect(kind) {
   disconnect();
+  const current = generation;
+  const graphical = kind === 'display';
+  const RFB = graphical ? (await import('/vendor/novnc/core/rfb.js')).default : null;
+  if (generation !== current) return;
   const key = await request('ticket', { Name:kind });
-  if (!key) return;
+  if (!key || current !== generation) return;
   const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/console');
   ws.binaryType = 'arraybuffer';
   socket = ws;
   $('console').hidden = false;
-  $('consoleName').textContent = kind === 'kali' ? 'Kali Linux' : 'VM serial · one viewer per team';
+  $('display').hidden = !graphical;
+  $('terminal').hidden = graphical;
+  $('disconnect').textContent = graphical ? 'Close display' : 'Close terminal';
+  $('fullscreen').hidden = !graphical || !document.fullscreenEnabled;
+  $('consoleName').textContent = graphical ? 'VM display · one viewer per team' : kind === 'kali' ? 'Kali Linux' : 'VM serial · one viewer per team';
   $('connection').textContent = 'Connecting…';
+  if (graphical) {
+    $('console').scrollIntoView({block:'nearest'});
+    ws.addEventListener('open', () => { if (socket === ws) ws.send(key); }, {once:true});
+    try {
+      const screen = display = new RFB($('display'), ws);
+      screen.scaleViewport = true;
+      screen.showDotCursor = true;
+      screen.addEventListener('connect', () => {
+        if (socket !== ws) return;
+        $('connection').textContent = 'Connected';
+        screen.focus();
+      });
+      screen.addEventListener('disconnect', () => {
+        if (socket !== ws) return;
+        display = null;
+        $('connection').textContent = 'Disconnected. Reopen the display or check if a teammate is viewing it.';
+      });
+    } catch (e) { disconnect(); throw e; }
+    return;
+  }
   const t = term = new Terminal({cols:90, rows:24, fontSize:14, scrollback:1200, cursorBlink:true,
     theme:{background:'#090d13', foreground:'#e0edfa',cursor:'#c0f87d'}});
   t.open($('terminal'));
@@ -77,8 +138,17 @@ async function connect(kind) {
   };
 }
 
+document.getElementById('fullscreen').onclick = () => run(async () => {
+  if (document.fullscreenElement) await document.exitFullscreen();
+  else await $('console').requestFullscreen();
+  display?.focus();
+});
+document.addEventListener('fullscreenchange', () => {
+  $('fullscreen').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen';
+});
+
 function importLab() {
-  $('content').innerHTML = '<h2>Import a VM lab</h2><p>Use a trusted x86 BIOS image with a serial console or HTTP on port 80. Each team gets a disposable copy with 384 MiB RAM.</p>' +
+  $('content').innerHTML = '<h2>Import a VM lab</h2><p>Use a trusted x86 BIOS image. Each team gets a disposable copy with graphical and serial consoles. Adjust CPU and RAM under VM resources after import.</p>' +
     '<form id="importLab"><button type="button" id="sample" class="ghost">Use sample live ISO</button><label>OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw · 4 GiB max<input name="image" type="file" multiple required accept=".iso,.img,.raw,.qcow2,.ova,.ovf,.vmdk,.vdi"></label>' +
     '<p>Choose one image or select an OVF and its matching disk together. Single-disk appliances convert to QCOW2 automatically.</p>' +
     '<label>Challenge title<input name="Title" maxlength="100" required></label><label>Player instructions<textarea name="Body" maxlength="4000" required></textarea></label>' +
@@ -90,7 +160,7 @@ function importLab() {
     const f = $('importLab').elements;
     f.image.files = files.files;
     f.Title.value = 'First contact';
-    f.Body.value = 'Start the VM, wait a few seconds and open the serial console. Press Enter once. Submit the two letters the guest sends back.';
+    f.Body.value = 'Start the VM and open the graphical or serial console. Wait for boot, then press Enter. Submit the two letters the guest sends back.';
     f.Flag.value = 'OK';
   };
   $('modal').showModal();

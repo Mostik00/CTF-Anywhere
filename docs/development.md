@@ -1,6 +1,6 @@
 # Development
 
-Go 1.26 or newer runs the portal. The embedded frontend uses HTML, CSS, JavaScript and a local copy of @xterm/xterm 6.0.0 in `web/vendor` with its MIT license. No npm install or CDN is required to play.
+Go 1.26 or newer runs the portal. The embedded frontend uses HTML, CSS, JavaScript and a local copy of @xterm/xterm 6.0.0 in `web/vendor` with its MIT license. The graphical console loads the unmodified ES modules from `@novnc/novnc@1.7.0` on demand. Its `core`, `vendor`, authors and license files are included in [web/vendor/novnc](../web/vendor/novnc/LICENSE.txt). No npm install or CDN is required to play.
 
 ## Static-only mode
 
@@ -31,7 +31,7 @@ Use Node 24 for the last checks. The smoke test creates a uniquely named tempora
 1. Verify offline DNS and HTTPS on a real classroom LAN. Measure Windows and Linux host overhead.
 2. Add individual accounts, revocation, consistent backups, a restricted worker and preflight checks for storage and network enforcement.
 3. Extend the [interactive prototype](labs.md) with persistent quota-backed files, recovery, a monotonic event clock and isolation tests. Run the four-hour capacity test before advertising team counts.
-4. Add multi-service packages, dedicated Linux KVM, graphical consoles and installer ISO preparation.
+4. Add multi-service packages, dedicated Linux KVM and installer ISO preparation.
 
 ## Browser integration tests
 
@@ -48,7 +48,7 @@ node scripts/labs.mjs --vmdk
 node scripts/labs.mjs --vdi
 ```
 
-Each run creates and removes a temporary Compose project. It signs in as organizer and two teams in headless Chrome, checks shell separation, reconnects, imports a tiny boot fixture and tests serial input/output, reset, power off and pause. No third-party guest OS is included.
+Each run creates and removes a temporary Compose project. Use at least two CPUs and 4 GiB of Linux memory for the test settings. It signs in as organizer and two teams in headless Chrome, checks shell separation, reconnects, imports a tiny boot fixture and tests graphical keyboard input, framebuffer output, serial I/O, resource changes, reset, power off and pause. The OVA run also checks simultaneous independent displays. No third-party guest OS is included.
 
 The appliance tests use the local VM image to generate disks from the sample boot sector. The OVA fixture includes a stream-optimized VMDK. The OVF fixture tests selecting the companion disk first. The tests also verify the converter's mounts, network mode, scratch cleanup and the displayed source format and hardware metadata.
 

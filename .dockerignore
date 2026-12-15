@@ -7,3 +7,6 @@
 !cmd
 !cmd/worker
 !cmd/worker/*.go
+!internal
+!internal/guest
+!internal/guest/*.go

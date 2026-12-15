@@ -5,6 +5,7 @@ FROM golang:1.26-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/worker ./cmd/worker
+COPY internal/guest ./internal/guest
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /worker ./cmd/worker && mkdir /links /guest
 
 FROM kalilinux/kali-rolling@sha256:a79b63a1439fb97f56f1029996d85769660f739127ea1137e7f633b95aed9b93 AS kali

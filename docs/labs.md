@@ -25,13 +25,22 @@ The offline converter turns VMDK and VDI disks, including those in appliances, i
 
 Use a single VM with one unencrypted disk. OVF descriptors are limited to 2 MiB. The organizer sees the declared CPU and RAM when available. They do not change the demo's guest allocation. The importer ignores appliance network settings and optional OVA manifest, certificate and NVRAM files. It does not authenticate signatures. Verify the source independently. The source SHA-256 covers the OVA archive, the companion disk for OVF, or the standalone disk. The second hash covers the converted template.
 
-The portal streams the file to an event volume under its digest. Each worker checks that digest before every boot. Header checks cannot prove an image is safe, bootable or compatible. A guest needs legacy BIOS support, 384 MiB RAM or less, one emulated x86 CPU, IDE storage and a text console on COM1 or an HTTP service on TCP 80 with DHCP on an e1000 NIC. Graphical-only guests, UEFI-only guests, desktop installers and larger OS images are outside this demo.
+The portal streams the file to an event volume under its digest. Each worker checks that digest before every boot. Header checks cannot prove an image is safe, bootable or compatible. Use a legacy BIOS x86 guest with IDE storage and standard VGA. For the optional guest web client, use DHCP on an e1000 NIC and HTTP on port 80. UEFI-only guests and installer workflows remain unsupported.
+
+### VM resources
+
+After importing an image, choose **VM resources**, select the vCPU count and RAM per guest, then choose **Save resources**. The setting applies equally to both teams and persists across restarts and image replacements. Existing events default to 1 vCPU and 384 MiB. Compare the assigned values with the displayed appliance request. The importer never increases the allocation automatically.
+
+Use the lobby or a paused event with both VMs off. Pausing leaves guests running. If necessary, have both teams save their work and power off before pausing. Powering off discards guest changes. The organizer cannot resize a running VM.
+
+The supported range is 1–2 virtual CPUs and 256–2,048 MiB per guest in 128 MiB steps, subject to host limits. The memory estimate reserves 2 GiB of Linux memory for the platform, then splits the rest across two workers and reserves 512 MiB per worker for overhead. Workers also check their cgroup v2 limits before launch. This estimate uses installed memory and does not account for other applications. Start small and test the actual image before the event.
 
 ## Player
 
 - **Open Kali terminal** starts an individual Bash shell. Up to three sessions share a team's processes and temporary files. Run `lab tools` to see the offline tools. They are installed when the image builds. Team shells run without sudo, package downloads or general network access.
 - Run `lab` to view the same board as the Lights out challenge. Try `lab 5` to toggle the center and its neighbors. Open the puzzle in the browser when solved.
-- **Start VM** verifies the template and powers on the team's guest. The powered-on indicator means the emulator opened its serial port. The guest OS may still be starting.
+- **Start VM** verifies the template and powers on the team's guest. The powered-on indicator means both console sockets exist. The guest OS may still be starting.
+- **Graphical console** shows the guest screen even if COM1 is silent. Click the display to focus the keyboard and mouse. Use **Full screen** if available. **Close display** leaves the guest running. Each team can have one graphical viewer and one serial viewer. The bundled noVNC client connects over the portal's authenticated WebSocket. QEMU listens on a private Unix socket with no published VNC port.
 - **Serial console** attaches one viewer at a time. Press Enter if the guest already printed its prompt. Switch back to Kali and use `lab web /` or `lab web /path` to read an HTTP response from the assigned guest. It displays at most 1 MiB of the response body as terminal text. Guest HTML never runs in the portal. This is a fixed HTTP client, with no general TCP forwarding.
 - **Reset VM** starts a fresh copy. **Power off** discards guest changes. Neither affects the shared Kali folder. A browser reconnect opens a new shell. The 64 MiB home directory lasts until the workspace container stops. Save important work before stopping the stack.
 
@@ -48,7 +57,7 @@ For a quick check, run `printf 'SGVsbG8K' | base64 -d`. It prints `Hello`. Keep 
 
 ## Limits and recovery
 
-Each team has its own Kali worker (512 MiB, 0.5 CPU), QEMU supervisor (896 MiB, one CPU) and puzzle process. The guest starts on request and uses a temporary overlay with a 256 MiB write budget for disks. A full overlay can cause guest I/O errors. These settings are caps, not measured minimum host specs.
+Each team has its own Kali worker (512 MiB, 0.5 CPU), QEMU supervisor (2,560 MiB and two CPUs maximum) and puzzle process. Guest memory is allocated on demand. A temporary disk overlay has a 256 MiB write budget. A full overlay can cause guest I/O errors. Benchmark the host before relying on these limits.
 
 The portal authenticates one-use 15-second console tickets against the session and exact Origin. It routes sessions through fixed, per-team sockets. Kali and QEMU have Docker networking disabled. Only the portal publishes a host port. Each worker has a read-only root filesystem, no Linux capabilities and a process cap. Access control and ticket issuance still share one portal process. There is no independent grant service, hardware isolation guarantee or hostile-workload certification.
 

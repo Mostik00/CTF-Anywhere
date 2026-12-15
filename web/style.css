@@ -44,6 +44,14 @@ code {color:var(--ice);font-size:14px;overflow-wrap:anywhere;user-select:all}
 #terminal .xterm {width:max-content;min-width:100%}
 #terminal textarea {min-height:0;padding:0}
 #disconnect {margin-left:auto}
+#display {height:min(68vh,760px);min-height:260px;background:#090d13;overflow:hidden;border-radius:12px}
+#display canvas:focus {outline:none}
+#console:fullscreen {margin:0;background:var(--base);display:flex;flex-direction:column;padding:0 12px 12px}
+#console:fullscreen #display {flex:1;min-height:0}
+.resource-grid {display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:20px 0}
+.resource-grid select {width:100%;color:var(--text);background:var(--base);font:inherit;border:1px solid #455065;border-radius:9px;padding:12px;margin-top:6px}
+#resources output {display:block;color:var(--ice);margin-bottom:20px}
+#tools .assigned {color:var(--ice)}
 kbd {color:var(--ice)}
 progress {width:100%;margin-top:14px;accent-color:var(--lime)}
 .strip {flex-wrap:wrap;margin:12px 0}

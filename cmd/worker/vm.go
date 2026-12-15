@@ -10,8 +10,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/Mostik00/CTF-Anywhere/internal/guest"
 )
 
 // One supervisor per slot. A lost portal lease powers the disposable guest off.
@@ -23,17 +26,22 @@ type machine struct {
 	state  string
 }
 
+func clearConsoles() {
+	_ = os.Remove("/links/serial")
+	_ = os.Remove("/links/display")
+}
+
 func (m *machine) stop() {
 	if m.cancel != nil {
 		m.cancel()
 		<-m.done
 		m.cancel = nil
 	}
-	_ = os.Remove("/links/serial")
+	clearConsoles()
 	m.state = "stopped"
 }
 
-func (m *machine) launch(ctx context.Context, done chan struct{}, kind, sha string) {
+func (m *machine) launch(ctx context.Context, done chan struct{}, kind, sha string, resources guest.Resources) {
 	state := "failed"
 	defer func() {
 		close(done)
@@ -42,7 +50,7 @@ func (m *machine) launch(ctx context.Context, done chan struct{}, kind, sha stri
 		if m.done == done && m.cancel != nil {
 			m.state = state
 			m.cancel = nil
-			_ = os.Remove("/links/serial")
+			clearConsoles()
 		}
 	}()
 	path := "/media/" + sha
@@ -67,8 +75,10 @@ func (m *machine) launch(ctx context.Context, done chan struct{}, kind, sha stri
 		return
 	}
 	args := []string{
-		"-no-user-config", "-nodefaults", "-machine", "pc,accel=tcg", "-m", "384", "-smp", "1",
+		"-no-user-config", "-nodefaults", "-machine", "pc,accel=tcg", "-m", strconv.Itoa(resources.RAM), "-smp", strconv.Itoa(resources.CPU),
 		"-no-reboot", "-display", "none", "-vga", "std", "-monitor", "none",
+		"-vnc", "unix:/links/display",
+		"-device", "usb-ehci", "-device", "usb-tablet",
 		"-serial", "unix:/links/serial,server=on,wait=off",
 		"-netdev", "user,id=web,restrict=on,hostfwd=tcp:127.0.0.1:8080-:80", "-device", "e1000,netdev=web",
 	}
@@ -95,7 +105,22 @@ func (m *machine) control(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/shutdown":
 		m.stop()
-	case "/boot", "/reset":
+	case "/boot", "/reset", "/check":
+		cpu, cpuErr := strconv.Atoi(q.Get("cpu"))
+		ram, ramErr := strconv.Atoi(q.Get("ram"))
+		resources := guest.Resources{CPU: cpu, RAM: ram}
+		if cpuErr != nil || ramErr != nil || !resources.Fits(guest.WorkerLimit()) {
+			http.Error(w, "Invalid guest resources", 400)
+			return
+		}
+		if r.URL.Path == "/check" {
+			if m.cancel != nil {
+				http.Error(w, "Power off the VM first", 409)
+				return
+			}
+			fmt.Fprint(w, "ready")
+			return
+		}
 		kind, sha := q.Get("kind"), q.Get("sha")
 		if _, err := hex.DecodeString(sha); err != nil || len(sha) != 64 || (kind != "iso" && kind != "raw" && kind != "qcow2") {
 			http.Error(w, "Invalid media", 400)
@@ -107,7 +132,7 @@ func (m *machine) control(w http.ResponseWriter, r *http.Request) {
 			m.cancel = cancel
 			m.done = make(chan struct{})
 			m.state = "verifying"
-			go m.launch(ctx, m.done, kind, sha)
+			go m.launch(ctx, m.done, kind, sha, resources)
 		}
 		m.lease = time.Now().Add(15 * time.Second)
 	case "/lease":
@@ -118,7 +143,9 @@ func (m *machine) control(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if m.cancel != nil {
-		if _, err := os.Stat("/links/serial"); err == nil {
+		_, serialErr := os.Stat("/links/serial")
+		_, displayErr := os.Stat("/links/display")
+		if serialErr == nil && displayErr == nil {
 			m.state = "powered on"
 		}
 	}

@@ -1,10 +1,21 @@
 'use strict';
-// Original BIOS demo. Poll the COM1 status register, read a byte, send
-// the two letters OK and loop. No OS, network access or external assets.
+// Original BIOS demo. Accept keyboard or COM1 input and reply on both.
 function sampleDisk() {
   const b = new Uint8Array(1024*1024);
-  b.set([0xba,0xfd,0x03, 0xec,0xa8,1,0x74,0xfb, 0xba,0xf8,3,0xec,
-         0xb0,79,0xee,0xb0,75,0xee,0xeb,0xec]);
+  const code = [0xb8,3,0,0xcd,0x10, 0xbb,7,0]; // 80x25 text mode, page 0
+  const print = text => {
+    for (const ch of text) code.push(0xb8,ch.charCodeAt(0),0x0e,0xcd,0x10);
+  };
+  print('CTF Anywhere  /  First contact\r\n\r\nPress Enter to receive a reply.\r\n');
+  const poll = code.length;
+  code.push(0xb4,1,0xcd,0x16,0x74,6, // No key? Check the serial port.
+            0x30,0xe4,0xcd,0x16,0xeb,12, // Read key and jump to reply.
+            0xba,0xfd,3,0xec,0xa8,1,0x74,(poll-code.length-20)&255,
+            0xba,0xf8,3,0xec);
+  code.push(0xba,0xf8,3,0xb0,79,0xee,0xb0,75,0xee);
+  print('OK\r\n');
+  code.push(0xeb,(poll-code.length-2)&255);
+  b.set(code);
   b.set([85,170],510);
   return b;
 }

@@ -20,7 +20,7 @@ docker compose exec portal /ctf key
 2. Add one or two teams. Give each team only its own code. Choose **Import VM / ISO → Use sample live ISO → Add VM lab** to try a tiny included guest, or [bring your own image](docs/labs.md).
 3. Open a private browser window for a player. Sign in using a team code. Use a separate browser profile for the second team.
 4. In the organizer window, choose a duration and **Start event**. Players can now **Open Kali terminal**, type `lab tools` for the offline toolkit or `lab` for the team's Lights out board.
-5. As a player, click **Start VM**. When **Serial console** appears, open it, wait a few seconds and press Enter. Submit the two letters in *First contact*.
+5. As a player, click **Start VM** and open **Graphical console**. Click the guest display and press Enter at the prompt. Submit the two letters in *First contact*. **Serial console** also works with this sample.
 6. Pause, resume or export results from the organizer view. Ending the event closes submissions permanently.
 
 **Lighter puzzle-only option** — Replace both long Compose commands with `docker compose build portal` and `docker compose up -d --wait --pull never`. This skips Kali and VM workers. See [Hosting options](docs/hosting.md) for a private LAN, a new event, offline transfer or a different port.
@@ -32,12 +32,12 @@ docker compose exec portal /ctf key
 | Three starter puzzles and a shared Lights out board per team | Invite codes and custom text puzzles |
 | Team-specific Lights out flags and one score per solve | Server timer, pause, resume and end |
 | Three Kali sessions per team with shared temporary files | Rotate codes and revoke team sessions |
-| VM serial console and guest HTTP through `lab web /` | One [VM challenge](docs/labs.md) from OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw disk |
+| Graphical and serial VM consoles, plus guest HTTP through `lab web /` | One [VM challenge](docs/labs.md) from OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw disk |
 | Standings refreshed every four seconds | SQLite storage for teams, submissions that scored and standings |
 
 The starter answers are in the source. Use them for practice. Each team shares one login, so everyone with its code can play as that team.
 
-**Bringing a VM?** Select a single-disk `.ova` on its own, or select the `.ovf` and its matching `.vmdk` or `.vdi` together. The offline converter prepares a QCOW2 template. Use a small x86 BIOS guest that runs with 384 MiB of RAM. [Check the image requirements](docs/labs.md#organizer) before uploading.
+**Bringing a VM?** Select a single-disk `.ova` on its own, or select the `.ovf` and its matching `.vmdk` or `.vdi` together. The offline converter prepares a QCOW2 template. Choose **VM resources** after import to adjust CPU and RAM for both teams. The default is 1 vCPU and 384 MiB per guest. [Check the image requirements](docs/labs.md#organizer) before uploading.
 
 ## Stop and resume
 

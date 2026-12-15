@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -15,23 +16,28 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Mostik00/CTF-Anywhere/internal/guest"
 )
 
 type medium struct {
 	Kind, SHA string
 	Bytes     int64
 	Source    *source
+	Resources guest.Resources
+	Limit     guest.Resources
 }
 
 func (a *app) medium() (*medium, error) {
 	var m medium
-	e := a.db.QueryRow("SELECT kind,sha,bytes FROM media WHERE id=1").Scan(&m.Kind, &m.SHA, &m.Bytes)
+	e := a.db.QueryRow("SELECT kind,sha,bytes,cpu,ram FROM media JOIN vm_resources USING(id) WHERE id=1").Scan(&m.Kind, &m.SHA, &m.Bytes, &m.Resources.CPU, &m.Resources.RAM)
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if e != nil {
 		return nil, e
 	}
+	m.Limit = guest.HostLimit()
 	var src source
 	e = a.db.QueryRow("SELECT kind,sha,cpu,ram FROM media_source WHERE id=1").Scan(&src.Kind, &src.SHA, &src.CPU, &src.RAM)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -188,6 +194,11 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 		fail(500, "Cannot read lab metadata")
 		return
 	}
+	m.Limit = guest.HostLimit()
+	if err = a.db.QueryRow("SELECT cpu,ram FROM vm_resources WHERE id=1").Scan(&m.Resources.CPU, &m.Resources.RAM); err != nil {
+		fail(500, "Cannot read VM resources")
+		return
+	}
 	tx, err := a.db.Begin()
 	if err != nil {
 		fail(500, "Storage unavailable")
@@ -235,7 +246,7 @@ func (a *app) vm(slot int, action string, m *medium) (string, error) {
 		Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dialSocket(ctx, path) }}}
 	url := "http://worker/" + action
 	if m != nil {
-		url += "?kind=" + m.Kind + "&sha=" + m.SHA
+		url += "?kind=" + m.Kind + "&sha=" + m.SHA + fmt.Sprintf("&cpu=%d&ram=%d", m.Resources.CPU, m.Resources.RAM)
 	}
 	res, err := client.Post(url, "application/json", nil)
 	if err != nil {

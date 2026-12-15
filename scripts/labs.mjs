@@ -40,6 +40,7 @@ const errors = [];
 async function login(code) {
   const p = await browser.newPage();
   p.on('pageerror', e => errors.push(e.message));
+  p.on('console', msg => { if (msg.type()==='error' && !msg.text().includes('Failed to load resource')) console.error(msg.text()); });
   p.setDefaultTimeout(15000);
   await p.goto(url);
   await p.locator('#signin input').fill(code);
@@ -123,6 +124,13 @@ try {
     assert.equal(await admin.locator('#tools details code').last().textContent(),template);
     console.log('Passed failed replacement and scratch cleanup.');
   }
+  await button(admin,'VM resources');
+  await admin.locator('#resources [name=CPU]').selectOption('2');
+  await admin.locator('#resources [name=RAM]').selectOption('512');
+  await button(admin,'Save resources');
+  await admin.locator('.assigned').filter({hasText:'2 vCPU · 512 MiB'}).waitFor();
+  await admin.reload();
+  await admin.locator('.assigned').filter({hasText:'2 vCPU · 512 MiB'}).waitFor();
   await admin.locator('#start button').click();
   for (const p of [a,b]) {
     await button(p,'Open Kali terminal');
@@ -144,6 +152,46 @@ try {
   await button(a,'Start VM');
   await a.getByText('Serial console',{exact:true}).waitFor();
   await b.getByText('Start VM',{exact:true}).waitFor();
+  const args = compose('exec','-T','blue-vm','sh','-c','cat /proc/[0-9]*/cmdline').replaceAll('\0',' ');
+  assert.match(args,/-m 512 -smp 2 .*?-vnc unix:\/links\/display/);
+  assert.equal(await b.evaluate(async () => (await fetch('/api/ticket',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({Name:'display'})})).status),503);
+  await button(a,'Graphical console');
+  await a.getByText('Connected',{exact:true}).waitFor();
+  // The BIOS demo writes its prompt on row three, then OK on row four.
+  const hasPixels = row => {
+    const canvas=document.querySelector('#display canvas');
+    if(!canvas || canvas.width!==720 || canvas.height!==400) return false;
+    const data=canvas.getContext('2d').getImageData(0,row*16,240,16).data;
+    let count=0;
+    for(let i=0;i<data.length;i+=4) if(data[i]>90) count++;
+    return count>30;
+  };
+  await a.waitForFunction(hasPixels,2);
+  if (useISO && await a.evaluate(()=>document.fullscreenEnabled)) {
+    await button(a,'Full screen');
+    await a.waitForFunction(()=>document.fullscreenElement?.id==='console');
+    await button(a,'Exit full screen');
+    await a.waitForFunction(()=>!document.fullscreenElement);
+  }
+  if (format==='ova') {
+    await button(b,'Start VM');
+    await button(b,'Graphical console');
+    await b.waitForFunction(hasPixels,2);
+    await a.bringToFront();
+  }
+  await a.locator('#display canvas').click();
+  await a.keyboard.press('Enter');
+  await a.waitForFunction(hasPixels,3);
+  if (format==='ova') {
+    assert.equal(await b.evaluate(hasPixels,3),false);
+    await button(b,'Close display');
+    b.on('dialog',d=>d.accept());
+    await button(b,'Power off');
+    await b.getByText('Start VM',{exact:true}).waitFor();
+  }
+  if (process.argv.includes('--preview')) await a.locator('#console').screenshot({path:'.tools/display-test.png'});
+  await button(a,'Close display');
+  console.log('Passed resource assignment, display isolation, framebuffer output and keyboard input.');
   await button(a,'Serial console');
   await a.getByText('Connected',{exact:true}).waitFor();
   await a.locator('.xterm-helper-textarea').focus();
@@ -158,11 +206,30 @@ try {
   await a.getByText('Serial console',{exact:true}).waitFor();
   await button(a,'Power off');
   await a.getByText('Start VM',{exact:true}).waitFor();
+  assert.equal(compose('exec','-T','blue-vm','ls','-A','/links'),'control');
+  await button(a,'Start VM');
+  await button(a,'Graphical console');
+  await a.waitForFunction(hasPixels,2);
   await button(admin,'Pause');
+  await a.waitForFunction(()=>!socket || socket.readyState===3,null,{timeout:5000});
   await b.waitForFunction(()=>!socket || socket.readyState===3,null,{timeout:5000});
+  const settings=()=>admin.evaluate(async ()=>(await fetch('/api/resources',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({CPU:1,RAM:384})})).status);
+  assert.equal(await settings(),409,'cannot resize an active guest');
+  await button(admin,'Resume');
+  await button(a,'Power off');
+  await a.getByText('Start VM',{exact:true}).waitFor();
+  await button(admin,'Pause');
+  await button(admin,'VM resources');
+  assert.equal(await settings(),200,'can resize paused, powered-off guests');
+  await admin.reload();
+  await admin.locator('.assigned').filter({hasText:'1 vCPU · 384 MiB'}).waitFor();
   assert.deepEqual(errors,[]);
   console.log('Passed '+format.toUpperCase()+' boot, serial I/O, reset, power off, pause and browser checks.');
 } catch (e) {
+  if (browser && process.argv.includes('--preview')) {
+    const player=browser.contexts()[1]?.pages()[0];
+    if (player) await player.screenshot({path:'.tools/display-failure.png'}).catch(()=>{});
+  }
   console.error(errors);
   console.error(compose('logs','--tail','10','blue-vm','blue-kali','blue','portal','converter'));
   throw e;

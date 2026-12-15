@@ -27,7 +27,12 @@ func TestTickets(t *testing.T) {
 	p.call("login", input{Code: admin.view().Teams[0].Code}, 200)
 	p.call("ticket", input{Name: "kali"}, 403)
 	admin.call("start", input{Minutes: 5}, 200)
+	admin.call("resources", input{CPU: 1, RAM: 384}, 409)
 	admin.call("ticket", input{Name: "kali"}, 403)
+	admin.call("ticket", input{Name: "display"}, 403)
+	p.call("ticket", input{Name: "display"}, 503)
+	p.call("ticket", input{Name: "vm/display"}, 400)
+	p.call("resources", input{CPU: 1, RAM: 384}, 403)
 	p.call("ticket", input{Name: "kali"}, 503)
 	for _, origin := range []string{"", "null", "https://lab.example", "http://localhost:9000"} {
 		r := httptest.NewRequest("GET", "http://localhost/console", nil)
@@ -52,6 +57,15 @@ func TestTickets(t *testing.T) {
 	}
 	key := issue()
 	revoked := false
+	displayRevoked := false
+	displayKey := a.issue(1, session, "display")
+	d := a.redeem(displayKey, session, func() { displayRevoked = true })
+	if d == nil || endpoint(d.kind) != "vm/display" || a.redeem(displayKey, session, nop) != nil {
+		t.Fatal("invalid display grant")
+	}
+	if a.redeem(a.issue(1, session, "display"), session, nop) != nil {
+		t.Fatal("allowed multiple display viewers")
+	}
 	g := a.redeem(key, session, func() { revoked = true })
 	if g == nil || g.team != 1 || a.redeem(key, session, nop) != nil {
 		t.Fatal("ticket redemption")
@@ -65,7 +79,7 @@ func TestTickets(t *testing.T) {
 		t.Fatal("too many shells")
 	}
 	admin.call("pause", input{}, 200)
-	if !revoked || a.current(*g) {
+	if !revoked || !displayRevoked || a.current(*g) {
 		t.Fatal("pause did not revoke")
 	}
 	admin.call("resume", input{}, 200)
@@ -82,6 +96,7 @@ func TestMediaImport(t *testing.T) {
 	}
 	defer a.db.Close()
 	a.mediaDir = t.TempDir()
+	a.labs = []string{"test"}
 	admin := player{t, a.handler(), nil}
 	p := player{t, a.handler(), nil}
 	admin.call("login", input{Code: a.key}, 200)
@@ -114,6 +129,15 @@ func TestMediaImport(t *testing.T) {
 	image[511] = 170
 	upload(&admin, origin, 200)
 	m := admin.view().Media
+	if m == nil || m.Resources.CPU != 1 || m.Resources.RAM != 384 {
+		t.Fatal("unexpected VM defaults")
+	}
+	admin.call("resources", input{CPU: 3, RAM: 512}, 400)
+	admin.call("resources", input{CPU: 1, RAM: 513}, 400)
+	admin.call("resources", input{CPU: 1, RAM: 384}, 409)
+	if admin.view().Media.Resources != m.Resources {
+		t.Fatal("failed request changed settings")
+	}
 	if m == nil || m.Kind != "raw" || m.SHA != digest(string(image)) || p.view().Media != nil {
 		t.Fatal("unexpected media")
 	}

@@ -36,6 +36,19 @@ type consolePool struct {
 	handshakes int
 }
 
+func endpoint(kind string) string {
+	switch kind {
+	case "kali":
+		return "kali/shell"
+	case "serial":
+		return "vm/serial"
+	case "display":
+		return "vm/display"
+	default:
+		return ""
+	}
+}
+
 // The caller holds app.mu when changing grants or attaching a console.
 func (p *consolePool) revoke() {
 	clear(p.pending)
@@ -82,7 +95,7 @@ func (a *app) redeem(key, session string, cancel context.CancelFunc) *grant {
 			count++
 		}
 	}
-	if count >= 3 || (g.kind == "serial" && count != 0) {
+	if endpoint(g.kind) == "" || count >= 3 || (g.kind != "kali" && count != 0) {
 		return nil
 	}
 	if p.active == nil {
@@ -131,12 +144,14 @@ func (a *app) console(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { a.mu.Lock(); delete(a.consoles.active, g); a.mu.Unlock() }()
-	endpoint := "kali/shell"
-	if g.kind == "serial" {
-		endpoint = "vm/serial"
+	budget := 128 << 10
+	if g.kind == "display" {
+		// Compressed framebuffer bursts are larger than PTY traffic.
+		budget = 4 << 20
+		ws.SetReadLimit(64 << 10)
 	}
 	dial, finish := context.WithTimeout(ctx, time.Second)
-	peer, err := dialSocket(dial, a.socket(g.team, endpoint))
+	peer, err := dialSocket(dial, a.socket(g.team, endpoint(g.kind)))
 	finish()
 	if err != nil {
 		return
@@ -170,7 +185,7 @@ func (a *app) console(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				sent += n
-				if sent >= 128<<10 {
+				if sent >= budget {
 					select {
 					case <-time.After(time.Until(start.Add(time.Second))):
 					case <-ctx.Done():
