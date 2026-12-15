@@ -8,6 +8,16 @@ COPY cmd/worker ./cmd/worker
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /worker ./cmd/worker && mkdir /links /guest
 
 FROM kalilinux/kali-rolling@sha256:a79b63a1439fb97f56f1029996d85769660f739127ea1137e7f633b95aed9b93 AS kali
+ARG KALI_MIRROR=https://kali.download/kali/
+RUN --mount=type=bind,from=build,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/kali-ca.crt \
+    sed -i "s|^URIs: .*|URIs: ${KALI_MIRROR}|" /etc/apt/sources.list.d/kali.sources \
+    && printf 'Acquire::https::CaInfo "/tmp/kali-ca.crt";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/90build \
+    && apt-get update --error-on=any \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        7zip bc binutils bzip2 file gawk jq less nano python3 python3-pil ripgrep sqlite3 \
+        tree unzip vim-tiny xxd xz-utils zip zstd \
+    && (command -v 7z || ln -s "$(command -v 7zz)" /usr/local/bin/7z) \
+    && apt-get clean && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/90build
 COPY --from=build /worker /usr/local/bin/lab
 COPY --from=build --chown=65532:65532 /links /links
 USER 65532:65532

@@ -19,7 +19,7 @@ docker compose exec portal /ctf key
 1. Open [localhost:8080](http://localhost:8080) and sign in with the key from the last command. **Keep this key private.**
 2. Add one or two teams. Give each team only its own code. Choose **Import VM / ISO → Use sample live ISO → Add VM lab** to try a tiny included guest, or [bring your own image](docs/labs.md).
 3. Open a private browser window for a player. Sign in using a team code. Use a separate browser profile for the second team.
-4. In the organizer window, choose a duration and **Start event**. Players can now **Open Kali terminal** and type `lab` to see the team's Lights out board.
+4. In the organizer window, choose a duration and **Start event**. Players can now **Open Kali terminal**, type `lab tools` for the offline toolkit or `lab` for the team's Lights out board.
 5. As a player, click **Start VM**. When **Serial console** appears, open it, wait a few seconds and press Enter. Submit the two letters in *First contact*.
 6. Pause, resume or export results from the organizer view. Ending the event closes submissions permanently.
 

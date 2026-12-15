@@ -67,6 +67,10 @@ try {
     assert.equal(container.HostConfig.ReadonlyRootfs,true);
     assert.equal(container.Config.User,'65532:65532');
     assert(!container.Mounts.some(x=>x.Type==='bind'));
+    if (service.endsWith('-kali')) {
+      compose('exec','-T',service,'sh','-ec',
+        'for tool in python3 jq sqlite3 bc file strings xxd readelf objdump sha256sum base64 rg grep gawk sed less nano vi tree 7z zip unzip tar gzip bzip2 xz zstd; do command -v "$tool" || exit 1; done');
+    }
     if (service === 'converter') assert.deepEqual(container.Mounts.map(m=>m.Destination).sort(),['/guest','/links']);
   }
   browser=await chromium.launch({channel:'chrome',headless:true});
@@ -124,7 +128,12 @@ try {
     await button(p,'Open Kali terminal');
     await output(p,'team@kali');
     await command(p,'cat /etc/os-release','Kali GNU/Linux');
+    await command(p,'lab tools','File inspection');
+    await command(p,`python3 -c "from PIL import Image; print(Image.new('RGB',(7,9)).size)"`,'(7, 9)');
   }
+  await command(a,'printf SGVsbG8K | base64 -d','Hello');
+  await command(a,`sqlite3 :memory: 'select 123 * 456;'`,'56088');
+  await command(a,`echo '{"count":13}' | jq '.count * 71'`,'923');
   await command(a,'echo hello > team.txt; lab','Lights out');
   await command(b,'ls team.txt','No such file');
   await button(a,'Close terminal');

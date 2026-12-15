@@ -55,7 +55,7 @@ func shell(c net.Conn) {
 		fmt.Fprintln(c, "Cannot open PTY")
 		return
 	}
-	fmt.Fprint(c, "Kali Linux  /  Team workspace\r\nRun lab for the board or lab web / for your VM website.\r\n")
+	fmt.Fprint(c, "Kali Linux  /  Offline team workspace\r\nRun lab tools for available commands, lab for the board or lab web / for your VM.\r\n")
 	bridge(c, pt)
 	pt.Close()
 	_ = cmd.Process.Kill()

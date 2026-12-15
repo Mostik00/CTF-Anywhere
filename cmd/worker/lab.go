@@ -16,6 +16,19 @@ import (
 
 // The only upstreams available in the shell are fixed per-team Unix sockets.
 func lab(args []string) error {
+	if len(args) > 0 && args[0] == "tools" {
+		fmt.Println(`Team workspace | Offline tools
+  Scripts & data   python3 (Pillow), jq, sqlite3, bc
+  File inspection  file, strings, xxd, readelf, objdump, sha256sum, base64
+  Text & editing   rg, grep, gawk, sed, less, nano, vi, tree
+  Archives         7z, zip, unzip, tar, gzip, bzip2, xz, zstd
+  Team lab         lab (puzzle board), lab web / (guest HTTP)
+
+Try: printf 'SGVsbG8K' | base64 -d
+Files in /home/team are shared by your team until the workspace restarts.
+No sudo, package downloads or general network access.`)
+		return nil
+	}
 	web := len(args) > 0 && args[0] == "web"
 	path := "/board/puzzle"
 	if web {
@@ -46,7 +59,7 @@ func lab(args []string) error {
 	if len(args) > 0 {
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n < 1 || n > 9 {
-			return errors.New("Usage: lab | lab 1..9 | lab web /path")
+			return errors.New("Usage: lab | lab 1..9 | lab web /path | lab tools")
 		}
 		cell = n - 1
 	}

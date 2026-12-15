@@ -29,11 +29,22 @@ The portal streams the file to an event volume under its digest. Each worker che
 
 ## Player
 
-- **Open Kali terminal** starts an individual Bash PTY in minimal Kali. Up to three sessions share a team's processes and files. The base image contains standard shell utilities and the project’s `lab` command. It has no package downloads or general network access.
+- **Open Kali terminal** starts an individual Bash shell. Up to three sessions share a team's processes and temporary files. Run `lab tools` to see the offline tools. They are installed when the image builds. Team shells run without sudo, package downloads or general network access.
 - Run `lab` to view the same board as the Lights out challenge. Try `lab 5` to toggle the center and its neighbors. Open the puzzle in the browser when solved.
 - **Start VM** verifies the template and powers on the team's guest. The powered-on indicator means the emulator opened its serial port. The guest OS may still be starting.
 - **Serial console** attaches one viewer at a time. Press Enter if the guest already printed its prompt. Switch back to Kali and use `lab web /` or `lab web /path` to read an HTTP response from the assigned guest. It displays at most 1 MiB of the response body as terminal text. Guest HTML never runs in the portal. This is a fixed HTTP client, with no general TCP forwarding.
 - **Reset VM** starts a fresh copy. **Power off** discards guest changes. Neither affects the shared Kali folder. A browser reconnect opens a new shell. The 64 MiB home directory lasts until the workspace container stops. Save important work before stopping the stack.
+
+### Offline Kali tools
+
+| Task | Commands |
+| --- | --- |
+| Scripting, images and data | `python3` with Pillow, `jq`, `sqlite3`, `bc` |
+| File formats and encoding | `file`, `strings`, `xxd`, `readelf`, `objdump`, `sha256sum`, `base64` |
+| Searching and editing | `rg`, `grep`, `gawk`, `sed`, `less`, `nano`, `vi`, `tree` |
+| Archives | `7z`, `zip`, `unzip`, `tar`, `gzip`, `bzip2`, `xz`, `zstd` |
+
+For a quick check, run `printf 'SGVsbG8K' | base64 -d`. It prints `Hello`. Keep files in the shared team home directory and save anything important before the workspace stops.
 
 ## Limits and recovery
 
