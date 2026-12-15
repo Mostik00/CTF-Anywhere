@@ -1,0 +1,49 @@
+name: ctf-anywhere
+x-common: &common
+  image: ctf-anywhere:local
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 64
+  restart: unless-stopped
+  logging:
+    options:
+      max-size: "2m"
+      max-file: "2"
+  healthcheck:
+    test: ["CMD", "/ctf", "health"]
+    interval: 10s
+    timeout: 3s
+    retries: 5
+    start_period: 5s
+x-lab: &lab
+  <<: *common
+  command: ["lab"]
+  mem_limit: 48m
+  cpus: 0.2
+services:
+  portal:
+    <<: *common
+    build: .
+    ports: ["127.0.0.1:${CTF_PORT:-8080}:8080"]
+    environment:
+      CTF_LABS: http://blue:8080,http://green:8080
+      CTF_ORIGIN: ${CTF_ORIGIN:-}
+    volumes: ["event:/data"]
+    networks: [entry, blue, green]
+    mem_limit: 128m
+    cpus: 0.5
+  blue:
+    <<: *lab
+    networks: [blue]
+  green:
+    <<: *lab
+    networks: [green]
+networks:
+  entry: {}
+  blue:
+    internal: true
+  green:
+    internal: true
+volumes:
+  event: {}

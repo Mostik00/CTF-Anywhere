@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CTF Anywhere</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<header><div class="bar"><div class="brand"><span class="logo" aria-hidden="true">⚑</span>CTF <strong>Anywhere</strong></div><div id="account"></div></div></header>
+<main>
+<section id="login" hidden>
+<div class="poster"><div class="eyebrow">TEAM COMPETITION</div><h1>Capture<br>the <em>flag.</em></h1>
+<p>Solve puzzles together, submit flags and watch your team climb the leaderboard.</p></div>
+<form id="signin" class="panel">
+<h2>Join the event</h2>
+<label>Team code or organizer key<input name="Code" type="password" required autocomplete="current-password" placeholder="Paste your access code"></label>
+<button>Enter workspace →</button>
+<small>Players get a code from their organizer.</small>
+<details><summary>Hosting this event?</summary><p>Run this in the project directory to get your private key.</p><code>docker compose exec portal /ctf key</code></details>
+</form>
+</section>
+<section id="workspace" hidden>
+<div class="headline"><div><div class="eyebrow" id="phase"></div><h1 id="heading"></h1></div><div id="clock"></div></div>
+<div id="controls"></div>
+<div class="columns"><div><div id="setup"></div><h2>Challenges</h2><div id="cards"></div></div>
+<aside><h2>Standings</h2><div class="panel" id="rank"></div></aside></div>
+</section>
+<noscript>Enable JavaScript to play this event.</noscript>
+</main>
+<dialog id="modal"><button id="close" class="ghost" aria-label="Close">×</button><div id="content"></div></dialog>
+<div id="notice" role="status" hidden></div>
+</body>
+</html>

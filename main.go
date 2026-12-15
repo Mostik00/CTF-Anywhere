@@ -1,0 +1,200 @@
+package main
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	_ "modernc.org/sqlite"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed web/*
+var assets embed.FS
+
+type app struct {
+	db          *sql.DB
+	key, origin string
+	labs        []string
+	now         func() int64
+	mu          sync.Mutex
+	limits      map[string]bucket
+}
+
+func token(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+
+func openApp(dir string) (*app, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "organizer.key")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		b = []byte(token(24))
+		if err = os.WriteFile(path, b, 0600); err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	}
+	key := strings.TrimSpace(string(b))
+	if len(key) < 32 {
+		return nil, errors.New("invalid organizer.key")
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dir, "event.db"))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(schema); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &app{db: db, key: key, limits: map[string]bucket{}, now: func() int64 { return time.Now().Unix() }}, nil
+}
+
+const schema = `PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, phase TEXT, clock INTEGER);
+INSERT OR IGNORE INTO event VALUES(1,'lobby',0);
+CREATE TABLE IF NOT EXISTS team(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, code TEXT UNIQUE, flag TEXT);
+CREATE TABLE IF NOT EXISTS session(hash TEXT PRIMARY KEY, team INTEGER, expires INTEGER);
+CREATE TABLE IF NOT EXISTS challenge(id INTEGER PRIMARY KEY,title TEXT UNIQUE COLLATE NOCASE,category TEXT,body TEXT,points INTEGER,answer TEXT);
+CREATE TABLE IF NOT EXISTS solve(team INTEGER REFERENCES team(id),challenge INTEGER REFERENCES challenge(id),solved INTEGER, PRIMARY KEY(team,challenge));
+`
+
+func (a *app) seed() error {
+	for _, c := range []struct {
+		title, kind, body, answer string
+		points                    int
+	}{
+		{"Backwards compatible", "Warm-up", "A message arrived backwards. Read it from right to left, including the braces.\n\n}tfel_nrut{FTC", "CTF{turn_left}", 50},
+		{"Night shift", "Codes", "Each letter inside the braces has moved three places forward in the alphabet. Undo that shift.\n\nCTF{prrqolw}", "CTF{moonlit}", 100},
+		{"Short wave", "Logic", "Read the eight-bit groups as decimal numbers, then as ASCII letters. Wrap the word in CTF{...}.\n\n01110111 01100001 01110110 01100101", "CTF{wave}", 150},
+	} {
+		if _, err := a.db.Exec("INSERT OR IGNORE INTO challenge(title,category,body,points,answer) VALUES(?,?,?,?,?)", c.title, c.kind, c.body, c.points, digest(c.answer)); err != nil {
+			return err
+		}
+	}
+	if len(a.labs) > 0 {
+		_, err := a.db.Exec("INSERT OR IGNORE INTO challenge(id,title,category,body,points,answer) VALUES(-1,?,?,?,?,?)", "Lights out", "Team lab", "Turn off all nine lights. A tap flips one light and its horizontal and vertical neighbors. Your team shares this board.", 200, "")
+		return err
+	}
+	return nil
+}
+
+func (a *app) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if a.db.Ping() != nil {
+			http.Error(w, "Storage unavailable", 503)
+			return
+		}
+		fmt.Fprintln(w, "ok")
+	})
+	mux.HandleFunc("POST /api/{action}", a.api)
+	files, _ := fs.Sub(assets, "web")
+	mux.Handle("GET /", http.FileServer(http.FS(files)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func (a *app) allowed(r *http.Request) bool {
+	if r.Header.Get("Content-Type") != "application/json" {
+		return false
+	}
+	origin := r.Header.Get("Origin")
+	if a.origin != "" {
+		return origin == a.origin
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return (host == "localhost" || host == "127.0.0.1" || host == "::1") && origin == "http://"+r.Host
+}
+
+func main() {
+	cmd := "serve"
+	if len(os.Args) > 1 {
+		cmd = os.Args[1]
+	}
+	addr := os.Getenv("CTF_LISTEN")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	dir := os.Getenv("CTF_DATA")
+	if dir == "" {
+		dir = "data"
+	}
+	var h http.Handler
+	switch cmd {
+	case "lab":
+		h = newBoard()
+	case "health":
+		resp, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://127.0.0.1:8080/healthz")
+		if err != nil || resp.StatusCode != 200 {
+			os.Exit(1)
+		}
+		resp.Body.Close()
+		return
+	case "key":
+		b, err := os.ReadFile(filepath.Join(dir, "organizer.key"))
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(strings.TrimSpace(string(b)))
+		return
+	case "serve":
+		a, err := openApp(dir)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer a.db.Close()
+		a.origin = os.Getenv("CTF_ORIGIN")
+		if a.origin != "" {
+			u, err := url.Parse(a.origin)
+			if err != nil || u.Host == "" || a.origin != "https://"+u.Host {
+				log.Fatal("CTF_ORIGIN must be https://hostname with no trailing slash")
+			}
+		}
+		if labs := os.Getenv("CTF_LABS"); labs != "" {
+			a.labs = strings.Split(labs, ",")
+		}
+		if err = a.seed(); err != nil {
+			log.Fatal(err)
+		}
+		h = a.handler()
+		log.Printf("CTF Anywhere on %s. Run the key command for organizer access.", addr)
+	default:
+		log.Fatal("usage: ctfanywhere [serve|key|lab|health]")
+	}
+	s := &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 45 * time.Second}
+	log.Fatal(s.ListenAndServe())
+}

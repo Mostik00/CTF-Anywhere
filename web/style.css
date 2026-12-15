@@ -1,0 +1,78 @@
+* {box-sizing:border-box}
+:root {color-scheme:dark;--base:#10141c;--panel:#191f2a;--line:#313a49;--soft:#a9b6c9;--text:#f2f6fc;--lime:#c0f87d;--ice:#89cafa}
+body {margin:0;background:var(--base);color:var(--text);font:16px/1.55 system-ui,sans-serif}
+[hidden]{display:none!important}
+header {border-bottom:1px solid var(--line)}
+.bar,main {width:min(1120px,92%);margin:auto}
+.bar,.headline,.strip,.line,#account {display:flex;gap:14px;align-items:center}
+.bar,.headline {justify-content:space-between}
+.bar {min-height:78px}
+.brand {font-weight:800;font-size:21px;letter-spacing:-.8px;white-space:nowrap}
+.logo {background:var(--lime);color:var(--base);padding:2px 9px;border-radius:9px;margin-right:7px}
+strong,.eyebrow,em {color:var(--lime);font-style:normal}
+#login {min-height:76vh;display:grid;grid-template-columns:1.2fr 1fr;align-items:center;gap:8%;padding:48px 4%}
+.eyebrow,#clock,code,small {font-family:ui-monospace,Consolas,monospace}
+.eyebrow {letter-spacing:2px;font-size:13px;font-weight:700}
+h1,h2,p {margin:0 0 16px}
+h1 {letter-spacing:-.055em;font-size:clamp(34px,4vw,52px);line-height:1.12;overflow-wrap:anywhere}
+.poster h1 {font-size:clamp(62px,8vw,104px);line-height:.99;margin:24px 0}
+.poster p {max-width:395px;font-size:19px}
+p,small,label,summary,#account {color:var(--soft)}
+.panel,.card,dialog {border:1px solid var(--line);border-radius:18px;background:var(--panel);padding:24px}
+#signin {padding:clamp(22px,3.4vw,44px)}
+label,input,textarea,small,code {display:block}
+button,input,textarea {font:inherit;border-radius:9px;padding:12px 16px}
+input,textarea {border:1px solid #455065;background:var(--base);color:inherit;width:100%;min-width:0}
+textarea {min-height:120px}
+label input,label textarea {margin:7px 0 18px;color:var(--text)}
+button {cursor:pointer;border:0;background:var(--lime);color:#142119;font-weight:700}
+button:hover:not(:disabled) {filter:brightness(1.13)}
+button:disabled {opacity:.6;cursor:default}
+button:focus-visible,input:focus-visible,textarea:focus-visible {outline:2px solid var(--ice);outline-offset:3px}
+.ghost {padding:8px 14px;background:transparent;border:1px solid #465267;color:var(--text);font-size:14px}
+#signin button {width:100%;margin-bottom:18px}
+details {margin-top:26px;border-top:1px solid var(--line);padding-top:17px;font-size:14px}
+summary {cursor:pointer}
+details p {margin:12px 0}
+code {color:var(--ice);font-size:14px;overflow-wrap:anywhere;user-select:all}
+#workspace {padding:45px 0 80px}
+.headline h1 {margin:10px 0}
+#clock {font-size:clamp(22px,3vw,36px)}
+.strip {flex-wrap:wrap;margin:12px 0}
+.strip input {flex:1;min-width:120px}
+.strip label {display:flex;align-items:center;gap:10px}
+.strip label input {margin:0;width:100px;min-width:80px}
+.columns {display:grid;grid-template-columns:1.75fr 1fr;gap:5%;margin-top:32px}
+.columns>* {min-width:0}
+#setup .panel p {font-size:14px;margin:0}
+#custom {margin:18px 0 32px}
+#cards {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr));gap:16px}
+.card {color:inherit;text-align:left;transition:border-color .18s}
+.card:hover:not(:disabled),.solved {border-color:var(--lime)}
+.card small,.card strong {display:inline;font-size:14px}
+.card strong {float:right}
+.card b {display:block;font-size:20px;margin-top:24px;overflow-wrap:anywhere}
+.line {padding:16px 0}
+.line+.line {border-top:1px solid var(--line)}
+.line div {flex:1;overflow-wrap:anywhere}
+.line span {color:var(--soft)}
+.mine b {color:var(--ice)}
+dialog {width:min(500px,94%);color:inherit;padding:30px;overflow-wrap:anywhere}
+dialog::backdrop {background:#060910cc}
+#close {float:right;font-size:22px;padding:1px 11px}
+.body {white-space:pre-wrap}
+#notice {position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#f0f6ff;color:#131927;padding:14px 22px;border-radius:10px;box-shadow:0 6px 20px #0006;z-index:4}
+#grid {text-align:center;margin-bottom:22px}
+.lights {display:grid;grid-template-columns:repeat(3,62px);gap:8px;justify-content:center;margin:14px auto}
+.lights button {height:62px;background:#333e4f}
+.lights [aria-pressed=true] {background:var(--lime);box-shadow:0 0 18px #c0f87d22}
+@media(max-width:760px){
+ #login,.columns {grid-template-columns:1fr;gap:30px}
+ #login {padding:40px 0}
+ .poster p {font-size:16px}
+ .bar,.headline {flex-wrap:wrap;padding:12px 0}
+ .bar {gap:8px}
+ #account {font-size:13px}
+ .panel {padding:17px}
+ #notice {width:90%}
+}

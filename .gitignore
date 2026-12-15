@@ -1,0 +1,16 @@
+.tools/
+data/
+dist/
+*.exe
+*.test
+*.db
+*.db-*
+*.sqlite*
+*.log
+coverage.out
+.env
+.env.*
+.DS_Store
+/ctfanywhere
+/ctf-anywhere
+CTF_ANYWHERE_PLAN*.md
