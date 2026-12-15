@@ -1,6 +1,6 @@
 # Development
 
-Go 1.25 or newer runs the portal. The embedded frontend uses plain HTML, CSS and JavaScript. No npm install or CDN is required.
+Go 1.26 or newer runs the portal. The embedded frontend uses HTML, CSS, JavaScript and a local copy of @xterm/xterm 6.0.0 in `web/vendor` with its MIT license. No npm install or CDN is required to play.
 
 ## Static-only mode
 
@@ -30,7 +30,20 @@ Use Node 24 for the last checks. The smoke test creates a uniquely named tempora
 
 1. Verify offline DNS and HTTPS on a real classroom LAN. Measure Windows and Linux host overhead.
 2. Add individual accounts, revocation, consistent backups, a restricted worker and preflight checks for storage and network enforcement.
-3. Prototype a minimal team Kali workspace with short-lived terminal permissions. Require isolation tests and a four-hour capacity test before advertising team counts.
-4. Add multi-service challenges, followed by VM disks and ISO support on dedicated Linux KVM hosts.
+3. Extend the [interactive prototype](labs.md) with persistent quota-backed files, recovery, a monotonic event clock and isolation tests. Run the four-hour capacity test before advertising team counts.
+4. Add multi-service packages, dedicated Linux KVM, graphical consoles and installer ISO preparation.
+
+## Browser integration tests
+
+Install Chrome and Node 24. After building both Compose files, run the following from the repository root. Playwright is a development-only dependency.
+
+```sh
+npm install --prefix .tools --ignore-scripts playwright@1.66.0
+node scripts/labs.mjs
+node scripts/labs.mjs --iso
+node scripts/labs.mjs --qcow2
+```
+
+Each run creates and removes a temporary Compose project. It signs in as organizer and two teams in headless Chrome, checks shell separation, reconnects, imports a tiny boot fixture and tests serial input/output, reset, power off and pause. No third-party guest OS is included.
 
 Please include the OS, Docker version, reproduction steps and expected behavior in issues. Remove all keys, codes, cookies and event data first.

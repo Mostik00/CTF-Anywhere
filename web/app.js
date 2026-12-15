@@ -44,6 +44,7 @@ async function refresh() {
   const changed = s.Phase !== state?.Phase;
   if (changed && $('modal').open) $('modal').close();
   state = s;
+  renderLabs(s, changed);
   deadline = Date.now() + s.Left * 1000;
   tick();
   $('login').hidden = true;
@@ -60,7 +61,8 @@ async function refresh() {
     $('setup').innerHTML = admin && lobby ?
       '<div class="panel"><h2>Invite a team</h2><form id="team" class="strip"><input name="Name" aria-label="Team name" placeholder="Team name" maxlength="48" required><button>Add team</button></form><p>Share the code under each team privately. ' + (s.LabCap ? s.LabCap + ' lab slots available in this deployment.' : 'Static challenges only.') + '</p></div><button class="ghost" id="custom">+ New challenge</button>' : '';
   }
-  $('rank').innerHTML = s.Teams.map((t, i) => '<div class="line' + (t.ID === s.Me ? ' mine' : '') + '"><span>' + (i + 1) + '</span><div><b>' + escapeText(t.Name) + '</b><small>' + t.Count + ' solved</small>' + (admin && s.Phase !== 'ended' ? '<code>' + t.Code + '</code>' : '') + '</div><strong>' + t.Score + '</strong></div>').join('') || '<p>Invite your first team to get started.</p>';
+  $('rank').innerHTML = s.Teams.map(t => '<div class="line' + (t.ID === s.Me ? ' mine' : '') + '"><span>' + t.Rank + '</span><div><b>' + escapeText(t.Name) + '</b><small>' + t.Count + ' solved</small>' + (admin && s.Phase !== 'ended' ? '<code>' + t.Code + '</code><button class="ghost rotate" data-rotate="' + t.ID + '">Change code</button>' : '') + '</div><strong>' + t.Score + '</strong></div>').join('') || '<p>Invite your first team to get started.</p>';
+  if (admin && s.Teams.length) $('rank').insertAdjacentHTML('beforeend','<button id="export" class="ghost">Export results</button>');
   $('cards').innerHTML = s.Challenges.map(c => '<button data-id="' + c.ID + '" class="card' + (c.Solved ? ' solved' : '') + '"' + (!admin && !running ? ' disabled' : '') + '><small>' + escapeText(c.Category) + '</small><strong>' + (c.Solved ? '✓ Solved' : c.Points + ' pts') + '</strong><b>' + escapeText(c.Title) + '</b></button>').join('');
 }
 
@@ -81,6 +83,13 @@ async function openChallenge(id) {
     (play ? (id === -1 ? '<div id="grid"></div>' : '') + '<form class="strip" id="submit"><input name="Flag" placeholder="CTF{…}" autocomplete="off" aria-label="Flag" required><button>Submit</button></form>' : '');
   boardID = id;
   $('modal').showModal();
+  if (id === -2 && play) {
+    const jump = document.createElement('button');
+    jump.className = 'ghost';
+    jump.textContent = 'Go to VM controls';
+    jump.onclick = () => { $('modal').close(); $('tools').scrollIntoView(); };
+    $('content').append(jump);
+  }
   if ($('grid')) await board(-1);
 }
 
@@ -100,6 +109,7 @@ async function run(task) {
 document.addEventListener('submit', event => {
   event.preventDefault();
   const f = event.target;
+  if (f.id === 'importLab') return uploadLab(f);
   run(async () => {
     const values = Object.fromEntries(new FormData(f));
     for (const key of ['Minutes', 'Points']) if (key in values) values[key] = Number(values[key]);
@@ -116,8 +126,26 @@ document.addEventListener('click', event => {
   if (!btn) return;
   if (btn.id === 'close') return $('modal').close();
   if (btn.id === 'custom') return custom();
+  if (btn.id === 'import') return importLab();
+  if (btn.id === 'disconnect') return disconnect();
+  if (btn.dataset.rotate) return run(async () => {
+    if (!confirm('Sign out everyone on this team and replace their code?')) return;
+    await request('rotate', {ID:Number(btn.dataset.rotate)});
+    await refresh();
+  });
+  if (btn.id === 'export') {
+    const results = state.Teams.map(({Rank,Name,Score,Count}) => ({Rank,Name,Score,Solved:Count}));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([JSON.stringify(results,null,2)],{type:'application/json'}));
+    link.download = 'ctf-results.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    return;
+  }
+  if (btn.dataset.console) return run(() => connect(btn.dataset.console));
   const {action, id, cell} = btn.dataset;
   if (action) run(async () => {
+    if (['reset','shutdown'].includes(action) && !confirm('Discard all changes to your team’s VM? Kali files stay in place.')) return;
     if (action === 'end' && !confirm('End the event permanently?')) return;
     await request(action);
     if (action === 'logout') location.reload();

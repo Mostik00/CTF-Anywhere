@@ -4,3 +4,6 @@
 !*.go
 !web
 !web/**
+!cmd
+!cmd/worker
+!cmd/worker/*.go

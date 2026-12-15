@@ -1,0 +1,121 @@
+'use strict';
+let socket, term, upload;
+function renderLabs(s, changed) {
+  if (changed) disconnect();
+  const admin = s.Me === 0;
+  const slot = $('tools');
+  slot.hidden = !admin && s.Phase !== 'running';
+  if (slot.hidden) return;
+  const m = s.Media;
+  const info = m ? escapeText(m.Kind.toUpperCase()) + ' · ' + (m.Bytes / 1048576).toFixed(2) + ' MiB' : 'No image loaded';
+  if (admin) {
+    slot.innerHTML = '<div class="eyebrow">TEAM LABS</div><div class="strip"><b>Kali terminal</b><small>' +
+      (s.Workspace ? 'Available to players during play' : 'Disabled') +
+      '</small></div><div class="strip"><b>VM or live ISO</b><small>' + info + '</small>' +
+      (s.Phase === 'lobby' && s.VMWorker ? '<button class="ghost" id="import">' + (m ? 'Replace image' : '+ Import VM / ISO') + '</button>' : '') +
+      '</div>' + (m ? '<details><summary>Image SHA-256</summary><code>' + escapeText(m.SHA) + '</code></details>' : '') +
+      (!s.Workspace || !s.VMWorker ? '<p>For interactive labs, run both commands in the project folder.</p><code>docker compose -f compose.yaml -f compose.labs.yaml build</code><code>docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never</code>' : '');
+    return;
+  }
+  if (!s.Workspace && !m) { slot.hidden = true; return; }
+  const powered = s.VMState === 'powered on';
+  const live = powered || s.VMState === 'verifying';
+  slot.innerHTML = '<div class="eyebrow">TEAM WORKSPACE</div>' +
+    (s.Workspace ? '<div class="strip"><button data-console="kali">Open Kali terminal</button><small>3 shells per team · Shared temporary files</small></div><p>Run <kbd>lab</kbd> to play Lights out. Files disappear when the workspace restarts.</p>' : '') +
+    (m ? '<div class="strip"><b>Private VM</b><small>' + info + ' · ' + escapeText(s.VMState || 'offline') + '</small>' +
+      (s.VMWorker ? (live ?
+        (powered ? '<button class="ghost" data-console="serial">Serial console</button>' : '') +
+        '<button class="ghost" data-action="reset">Reset VM</button><button class="ghost" data-action="shutdown">Power off</button>' :
+        '<button data-action="boot">Start VM</button>') : '') +
+      '</div><p>' + (s.VMState === 'failed' ? 'Boot failed. Ask the organizer to check the image and VM worker logs.' :
+       'Allow time for the guest to boot. Press Enter in the shared serial console or try <kbd>lab web /</kbd> in Kali for a guest website.') + '</p>' : '');
+}
+
+function disconnect() {
+  const old = socket;
+  socket = null;
+  if (old) old.close();
+  if (term) term.dispose();
+  term = null;
+  $('terminal').replaceChildren();
+  $('console').hidden = true;
+}
+
+async function connect(kind) {
+  disconnect();
+  const key = await request('ticket', { Name:kind });
+  if (!key) return;
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/console');
+  ws.binaryType = 'arraybuffer';
+  socket = ws;
+  $('console').hidden = false;
+  $('consoleName').textContent = kind === 'kali' ? 'Kali Linux' : 'VM serial · one viewer per team';
+  $('connection').textContent = 'Connecting…';
+  const t = term = new Terminal({cols:90, rows:24, fontSize:14, scrollback:1200, cursorBlink:true,
+    theme:{background:'#090d13', foreground:'#e0edfa',cursor:'#c0f87d'}});
+  t.open($('terminal'));
+  $('console').scrollIntoView({block:'nearest'});
+  const encoder = new TextEncoder();
+  t.onData(str => {
+    if (ws.readyState !== WebSocket.OPEN) return;
+    const b = encoder.encode(str);
+    if (b.length > 32768 || ws.bufferedAmount > 65536) return notice('Input too long. Paste a smaller block.');
+    for (let i=0; i<b.length; i+=4096) ws.send(b.slice(i,i+4096));
+  });
+  ws.onopen = () => {
+    if (socket !== ws) return;
+    ws.send(key);
+    $('connection').textContent = 'Connected';
+    t.focus();
+  };
+  ws.onmessage = event => { if (socket === ws) t.write(new Uint8Array(event.data)); };
+  ws.onclose = () => {
+    if (socket !== ws) return;
+    $('connection').textContent = 'Disconnected. Reopen to retry or check your team’s session limit.';
+  };
+}
+
+function importLab() {
+  $('content').innerHTML = '<h2>Import a VM lab</h2><p>Use a trusted x86 BIOS image with a serial console or HTTP on port 80. Each team gets a disposable copy with 384 MiB RAM.</p>' +
+    '<form id="importLab"><button type="button" id="sample" class="ghost">Use sample live ISO</button><label>Live ISO, QCOW2 or raw disk · 4 GiB max<input name="image" type="file" required accept=".iso,.img,.raw,.qcow2"></label>' +
+    '<label>Challenge title<input name="Title" maxlength="100" required></label><label>Player instructions<textarea name="Body" maxlength="4000" required></textarea></label>' +
+    '<label>Answer in the guest<input name="Flag" maxlength="256" autocomplete="off" required></label><label>Points<input name="Points" type="number" value="300" min="1" max="10000" required></label>' +
+    '<button>' + (state.Media ? 'Replace current VM lab' : 'Add VM lab') + '</button><progress hidden max="100"></progress></form>';
+  $('sample').onclick = () => {
+    const files = new DataTransfer();
+    files.items.add(new File([sampleISO()], 'serial-demo.iso', {type:'application/octet-stream'}));
+    const f = $('importLab').elements;
+    f.image.files = files.files;
+    f.Title.value = 'First contact';
+    f.Body.value = 'Start the VM, wait a few seconds and open the serial console. Press Enter once. Submit the two letters the guest sends back.';
+    f.Flag.value = 'OK';
+  };
+  $('modal').showModal();
+}
+
+function uploadLab(f) {
+  if (upload) return;
+  const {image, Title, Body, Flag, Points} = Object.fromEntries(new FormData(f));
+  if (!image.size || image.size > 4 * 1024 ** 3) return notice('Choose an image of 1 byte to 4 GiB.');
+  if (state.Media && !confirm('Replace the event’s existing image and VM challenge?')) return;
+  const form = new FormData();
+  form.append('challenge', JSON.stringify({Title, Body, Flag, Points:Number(Points)}));
+  form.append('image', image);
+  const progress = f.querySelector('progress');
+  progress.hidden = false;
+  f.querySelectorAll('button').forEach(btn => btn.disabled = true);
+  const xhr = upload = new XMLHttpRequest();
+  xhr.open('POST','/media');
+  xhr.upload.onprogress = e => { if (e.lengthComputable) progress.value = e.loaded/e.total*100; };
+  xhr.onloadend = () => {
+    upload = null;
+    progress.hidden = true;
+    f.querySelectorAll('button').forEach(btn => btn.disabled = false);
+    if (xhr.status !== 200) return notice(xhr.responseText || 'Upload interrupted.');
+    $('modal').close();
+    notice('VM lab saved. Start the event to let teams boot it.');
+    run(refresh);
+  };
+  xhr.send(form);
+}
+document.getElementById('modal').addEventListener('close', () => { if (upload) upload.abort(); });

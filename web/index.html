@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CTF Anywhere</title>
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/vendor/xterm.css">
+<script src="/vendor/xterm.js" defer></script>
+<script src="/sample.js" defer></script>
+<script src="/labs.js" defer></script>
 <script src="/app.js" defer></script>
 </head>
 <body>
@@ -24,6 +28,11 @@
 <section id="workspace" hidden>
 <div class="headline"><div><div class="eyebrow" id="phase"></div><h1 id="heading"></h1></div><div id="clock"></div></div>
 <div id="controls"></div>
+<section id="tools" class="panel" hidden></section>
+<section id="console" hidden>
+<div class="strip"><strong id="consoleName"></strong><small id="connection" role="status"></small><button class="ghost" id="disconnect">Close terminal</button></div>
+<div id="terminal"></div>
+</section>
 <div class="columns"><div><div id="setup"></div><h2>Challenges</h2><div id="cards"></div></div>
 <aside><h2>Standings</h2><div class="panel" id="rank"></div></aside></div>
 </section>

@@ -20,5 +20,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
       - run: node --check web/app.js
+      - run: node --check web/labs.js && node --check web/sample.js && node --check scripts/labs.mjs
+      - run: docker compose -f compose.yaml -f compose.labs.yaml config --quiet
       - run: docker compose build portal
       - run: node scripts/smoke.mjs

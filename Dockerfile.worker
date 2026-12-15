@@ -1,0 +1,21 @@
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS emulator
+RUN apk add --no-cache qemu-system-x86_64 qemu-img
+
+FROM golang:1.26-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/worker ./cmd/worker
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /worker ./cmd/worker && mkdir /links /guest
+
+FROM kalilinux/kali-rolling@sha256:a79b63a1439fb97f56f1029996d85769660f739127ea1137e7f633b95aed9b93 AS kali
+COPY --from=build /worker /usr/local/bin/lab
+COPY --from=build --chown=65532:65532 /links /links
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/lab","workspace"]
+
+FROM emulator AS vm
+COPY --from=build /worker /worker
+COPY --from=build --chown=65532:65532 /links /links
+COPY --from=build --chown=65532:65532 /guest /guest
+USER 65532:65532
+ENTRYPOINT ["/worker","vm"]

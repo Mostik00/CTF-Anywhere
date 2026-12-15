@@ -38,6 +38,14 @@ code {color:var(--ice);font-size:14px;overflow-wrap:anywhere;user-select:all}
 #workspace {padding:45px 0 80px}
 .headline h1 {margin:10px 0}
 #clock {font-size:clamp(22px,3vw,36px)}
+#tools,#console {margin-top:22px}
+#tools p {font-size:14px;margin-bottom:0}
+#terminal {overflow:auto;padding:14px;border-radius:12px;background:#090d13;border:1px solid var(--line)}
+#terminal .xterm {width:max-content;min-width:100%}
+#terminal textarea {min-height:0;padding:0}
+#disconnect {margin-left:auto}
+kbd {color:var(--ice)}
+progress {width:100%;margin-top:14px;accent-color:var(--lime)}
 .strip {flex-wrap:wrap;margin:12px 0}
 .strip input {flex:1;min-width:120px}
 .strip label {display:flex;align-items:center;gap:10px}
@@ -56,6 +64,7 @@ code {color:var(--ice);font-size:14px;overflow-wrap:anywhere;user-select:all}
 .line+.line {border-top:1px solid var(--line)}
 .line div {flex:1;overflow-wrap:anywhere}
 .line span {color:var(--soft)}
+.rotate {padding:4px 8px;margin-top:5px;font-size:12px}
 .mine b {color:var(--ice)}
 dialog {width:min(500px,94%);color:inherit;padding:30px;overflow-wrap:anywhere}
 dialog::backdrop {background:#060910cc}

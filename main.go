@@ -31,6 +31,9 @@ type app struct {
 	now         func() int64
 	mu          sync.Mutex
 	limits      map[string]bucket
+	consoles    consolePool
+	mediaDir    string
+	uploading   bool
 }
 
 func token(n int) string {
@@ -81,6 +84,7 @@ CREATE TABLE IF NOT EXISTS team(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE
 CREATE TABLE IF NOT EXISTS session(hash TEXT PRIMARY KEY, team INTEGER, expires INTEGER);
 CREATE TABLE IF NOT EXISTS challenge(id INTEGER PRIMARY KEY,title TEXT UNIQUE COLLATE NOCASE,category TEXT,body TEXT,points INTEGER,answer TEXT);
 CREATE TABLE IF NOT EXISTS solve(team INTEGER REFERENCES team(id),challenge INTEGER REFERENCES challenge(id),solved INTEGER, PRIMARY KEY(team,challenge));
+CREATE TABLE IF NOT EXISTS media(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sha TEXT,bytes INTEGER);
 `
 
 func (a *app) seed() error {
@@ -113,11 +117,13 @@ func (a *app) handler() http.Handler {
 		fmt.Fprintln(w, "ok")
 	})
 	mux.HandleFunc("POST /api/{action}", a.api)
+	mux.HandleFunc("GET /console", a.console)
+	mux.HandleFunc("POST /media", a.upload)
 	files, _ := fs.Sub(assets, "web")
 	mux.Handle("GET /", http.FileServer(http.FS(files)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
@@ -127,6 +133,13 @@ func (a *app) handler() http.Handler {
 
 func (a *app) allowed(r *http.Request) bool {
 	if r.Header.Get("Content-Type") != "application/json" {
+		return false
+	}
+	return a.sameOrigin(r)
+}
+
+func (a *app) sameOrigin(r *http.Request) bool {
+	if len(r.Header.Values("Origin")) != 1 {
 		return false
 	}
 	origin := r.Header.Get("Origin")
@@ -157,6 +170,16 @@ func main() {
 	switch cmd {
 	case "lab":
 		h = newBoard()
+		if socket := os.Getenv("CTF_BOARD_SOCKET"); socket != "" {
+			_ = os.Remove(socket)
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				log.Fatal(err)
+			}
+			go func() {
+				log.Fatal((&http.Server{Handler: h, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}).Serve(listener))
+			}()
+		}
 	case "health":
 		resp, err := (&http.Client{Timeout: 2 * time.Second}).Get("http://127.0.0.1:8080/healthz")
 		if err != nil || resp.StatusCode != 200 {
@@ -186,6 +209,11 @@ func main() {
 		}
 		if labs := os.Getenv("CTF_LABS"); labs != "" {
 			a.labs = strings.Split(labs, ",")
+		}
+		if os.Getenv("CTF_WORKERS") == "1" {
+			a.consoles.root = "/slots"
+			a.mediaDir = "/media"
+			go a.maintainVMs()
 		}
 		if err = a.seed(); err != nil {
 			log.Fatal(err)

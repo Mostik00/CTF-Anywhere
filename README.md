@@ -1,35 +1,38 @@
 # CTF Anywhere
 
-Host a small team **Capture the Flag** tournament on your computer. Create two teams, give each one a private access code and start a timed round. Players solve puzzles in a browser while the scoreboard updates automatically.
+Host a private two-team **Capture the Flag** tournament. Give each team a browser-based Kali shell, a puzzle board and a disposable copy of a small virtual machine. Players need only a browser.
 
-**Early prototype** · One event per project · Two teams with Docker · No online accounts
+**Local prototype for trusted participants and trusted images.** One event per Docker project. Keep the interactive demo on your own computer.
 
 ## Quick start
 
-Install [Docker with Compose](https://docs.docker.com/compose/install/) and use Linux containers. The first build needs internet access. After that, play works offline on the host.
+Install [Docker with Compose](https://docs.docker.com/compose/install/) and use x86-64 Linux containers. The first build downloads dependencies and can take several minutes. After that, play works offline.
 
 ```sh
 git clone https://github.com/Mostik00/CTF-Anywhere.git
 cd CTF-Anywhere
-docker compose build portal
-docker compose up -d --wait --pull never
+docker compose -f compose.yaml -f compose.labs.yaml build
+docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never
 docker compose exec portal /ctf key
 ```
 
 1. Open [localhost:8080](http://localhost:8080) and sign in with the key from the last command. **Keep this key private.**
-2. Add one or two teams. Give each team only the code under its name. Add your own text challenges before starting.
-3. For a solo demo, open a private window for a player. Use another browser profile for a second team. Tabs in the same profile share a login.
-4. Choose a duration and **Start event**. Try *Backwards compatible* first. In *Lights out*, teammates share a board. Turn off all nine lights, then submit the flag.
-5. Pause or resume from the organizer view. Ending the event closes submissions permanently for that event.
+2. Add one or two teams. Give each team only its own code. Choose **Import VM / ISO → Use sample live ISO → Add VM lab** to try a tiny included guest, or [bring your own image](docs/labs.md).
+3. Open a private browser window for a player. Sign in using a team code. Use a separate browser profile for the second team.
+4. In the organizer window, choose a duration and **Start event**. Players can now **Open Kali terminal** and type `lab` to see the team's Lights out board.
+5. As a player, click **Start VM**. When **Serial console** appears, open it, wait a few seconds and press Enter. Submit the two letters in *First contact*.
+6. Pause, resume or export results from the organizer view. Ending the event closes submissions permanently.
 
-The default address works **on the host computer only**. See [Hosting options](docs/hosting.md) for a private LAN, a new event, offline transfer or a different port.
+**Lighter puzzle-only option** — Replace both long Compose commands with `docker compose build portal` and `docker compose up -d --wait --pull never`. This skips Kali and VM workers. See [Hosting options](docs/hosting.md) for a private LAN, a new event, offline transfer or a different port.
 
 ## What's included
 
 | Players | Organizers |
 | --- | --- |
 | Three starter puzzles and a shared Lights out board per team | Invite codes and custom text puzzles |
-| Team-specific lab flags and one score per solve | Server timer, pause, resume and end |
+| Team-specific Lights out flags and one score per solve | Server timer, pause, resume and end |
+| Three Kali sessions per team with shared temporary files | Rotate codes and revoke team sessions |
+| VM serial console and guest HTTP through `lab web /` | One live ISO, standalone QCOW2 or raw disk challenge per event |
 | Standings refreshed every four seconds | SQLite storage for teams, submissions that scored and standings |
 
 The starter answers are in the source. Use them for practice. Each team shares one login, so everyone with its code can play as that team.
@@ -37,16 +40,16 @@ The starter answers are in the source. Use them for practice. Each team shares o
 ## Stop and resume
 
 ```sh
-docker compose stop
-docker compose start
+docker compose -f compose.yaml -f compose.labs.yaml stop
+docker compose -f compose.yaml -f compose.labs.yaml start
 ```
 
-Pause the event before stopping if you want the countdown to freeze. Scores survive restarts. Puzzle boards are in memory and reset when their containers restart. Retrieve the same organizer key anytime with `docker compose exec portal /ctf key`.
+Pause before stopping to freeze the countdown. Scores and the uploaded template survive restarts. Puzzle boards, Kali files and VM changes are temporary. Retrieve the organizer key with `docker compose exec portal /ctf key`. Omit both `-f` arguments for puzzle-only events.
 
 ## What this prototype isolates
 
 The portal routes each team to a separate built-in puzzle process on a private Docker network. Only the portal publishes a port. The application has no Docker socket. These are trusted puzzles built into the project.
 
-**Use for private demos.** General-purpose Kali terminals, third-party lab images, VM and ISO imports, public competitions and automated sandbox enforcement are still planned. Do not expose the demo directly to the public internet or load untrusted code.
+The additional Kali and QEMU workers have no external network interfaces. They communicate through fixed per-team Unix sockets. These are shared-kernel containers. Full sandbox enforcement, durable workspaces, production KVM and public hosting remain unverified. [Lab limits and safety](docs/labs.md)
 
 [Hosting guide](docs/hosting.md) · [Development and roadmap](docs/development.md) · [Report a bug](https://github.com/Mostik00/CTF-Anywhere/issues)

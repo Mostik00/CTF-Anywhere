@@ -20,7 +20,7 @@ type input struct {
 	Minutes, Points, ID, Cell     int
 }
 type team struct {
-	ID           int
+	ID, Rank     int
 	Name, Code   string
 	Score, Count int
 }
@@ -36,6 +36,10 @@ type view struct {
 	Teams      []team
 	Challenges []challenge
 	LabCap     int
+	Workspace  bool
+	VMWorker   bool
+	Media      *medium
+	VMState    string
 }
 
 func (a *app) event() (string, int64, error) {
@@ -52,8 +56,22 @@ func (a *app) event() (string, int64, error) {
 }
 
 func (a *app) snapshot(me int, phase string, left int64) (view, error) {
-	v := view{me, phase, left, []team{}, []challenge{}, len(a.labs)}
-	rows, err := a.db.Query(`SELECT t.id,t.name,t.code,coalesce(sum(c.points),0),count(c.id)
+	v := view{Me: me, Phase: phase, Left: left, Teams: []team{}, Challenges: []challenge{}, LabCap: len(a.labs)}
+	slot := max(1, me)
+	v.Workspace = a.socketExists(slot, "kali/shell")
+	v.VMWorker = a.socketExists(slot, "vm/control")
+	if me == 0 || phase != "lobby" {
+		m, err := a.medium()
+		if err != nil {
+			return v, err
+		}
+		v.Media = m
+	}
+	if me > 0 && v.Media != nil && v.VMWorker {
+		v.VMState = a.vmState(me)
+	}
+	rows, err := a.db.Query(`SELECT t.id,t.name,t.code,coalesce(sum(c.points),0),count(c.id),
+ rank() OVER (ORDER BY coalesce(sum(c.points),0) DESC,max(s.solved))
  FROM team t LEFT JOIN solve s ON s.team=t.id LEFT JOIN challenge c ON s.challenge=c.id
  GROUP BY t.id ORDER BY 4 DESC,max(s.solved),t.id`)
 	if err != nil {
@@ -62,7 +80,7 @@ func (a *app) snapshot(me int, phase string, left int64) (view, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var t team
-		if err = rows.Scan(&t.ID, &t.Name, &t.Code, &t.Score, &t.Count); err != nil {
+		if err = rows.Scan(&t.ID, &t.Name, &t.Code, &t.Score, &t.Count, &t.Rank); err != nil {
 			return v, err
 		}
 		if me != 0 {
@@ -187,6 +205,46 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
+	case "ticket":
+		if me <= 0 || me > len(a.labs) || phase != "running" {
+			fail(403, "Join a team during play to use the console")
+			return
+		}
+		if in.Name != "kali" && in.Name != "serial" {
+			fail(400, "Unknown console")
+			return
+		}
+		if in.Name == "serial" && !a.socketExists(me, "vm/serial") || in.Name == "kali" && !a.socketExists(me, "kali/shell") {
+			fail(503, "Console unavailable. Check the worker or start the VM.")
+			return
+		}
+		if a.limited("ticket"+c.Value, 20) {
+			fail(429, "Too many connections. Wait a minute.")
+			return
+		}
+		reply(a.issue(me, digest(c.Value), in.Name))
+		return
+	case "boot", "shutdown", "reset":
+		if phase != "running" || me <= 0 || me > len(a.labs) {
+			fail(403, "Only teams in a running event can manage their VM")
+			return
+		}
+		m, err := a.medium()
+		if internal(err) {
+			return
+		}
+		if m == nil || !a.socketExists(me, "vm/control") {
+			fail(409, "No VM lab available")
+			return
+		}
+		if a.limited("vm"+c.Value, 8) {
+			fail(429, "Wait a minute before changing the VM again")
+			return
+		}
+		if _, err := a.vm(me, action, m); err != nil {
+			fail(503, "VM worker unavailable. Check the lab and try again.")
+			return
+		}
 	case "logout":
 		if _, err = a.db.Exec("DELETE FROM session WHERE hash=?", digest(c.Value)); internal(err) {
 			return
@@ -231,7 +289,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			err = a.db.QueryRow("SELECT flag FROM team WHERE id=?", me).Scan(&answer)
 			answer = digest(answer)
 		} else {
-			err = a.db.QueryRow("SELECT answer FROM challenge WHERE id=? AND id>0", in.ID).Scan(&answer)
+			err = a.db.QueryRow("SELECT answer FROM challenge WHERE id=? AND (id>0 OR id=-2)", in.ID).Scan(&answer)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			fail(404, "Unknown challenge")
@@ -258,6 +316,35 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		switch action {
+		case "rotate":
+			if phase == "ended" || in.ID <= 0 {
+				fail(409, "Cannot change this code")
+				return
+			}
+			tx, err := a.db.Begin()
+			if internal(err) {
+				return
+			}
+			defer tx.Rollback()
+			result, err := tx.Exec("UPDATE team SET code=? WHERE id=?", token(8), in.ID)
+			if internal(err) {
+				return
+			}
+			if n, _ := result.RowsAffected(); n != 1 {
+				fail(404, "Unknown team")
+				return
+			}
+			if _, err = tx.Exec("DELETE FROM session WHERE team=?", in.ID); internal(err) {
+				return
+			}
+			if internal(tx.Commit()) {
+				return
+			}
+			for g, cancel := range a.consoles.active {
+				if g.team == in.ID {
+					cancel()
+				}
+			}
 		case "team":
 			name := strings.TrimSpace(in.Name)
 			if phase != "lobby" || len(name) < 1 || len(name) > 48 {
@@ -297,6 +384,14 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		case "start", "pause", "resume", "end":
 			switch {
 			case action == "start" && phase == "lobby" && in.Minutes >= 1 && in.Minutes <= 600:
+				if a.uploading {
+					fail(409, "Wait for the lab upload to finish")
+					return
+				}
+				m, err := a.medium()
+				if internal(err) {
+					return
+				}
 				var count int
 				if internal(a.db.QueryRow("SELECT count(*) FROM team").Scan(&count)) {
 					return
@@ -304,6 +399,14 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				if count == 0 {
 					fail(400, "Create a team first")
 					return
+				}
+				if m != nil {
+					for slot := 1; slot <= count; slot++ {
+						if a.vmState(slot) == "offline" {
+							fail(503, "VM worker unavailable")
+							return
+						}
+					}
 				}
 				phase = "running"
 				left = a.now() + int64(in.Minutes)*60
@@ -321,6 +424,9 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			}
 			if _, err = a.db.Exec("UPDATE event SET phase=?,clock=?", phase, left); internal(err) {
 				return
+			}
+			if phase != "running" {
+				a.consoles.revoke()
 			}
 		default:
 			fail(404, "Unknown action")

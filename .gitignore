@@ -6,6 +6,11 @@ dist/
 *.db
 *.db-*
 *.sqlite*
+*.iso
+*.qcow2
+*.img
+*.raw
+*.tar
 *.log
 coverage.out
 .env
