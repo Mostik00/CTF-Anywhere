@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -21,6 +20,7 @@ import (
 type medium struct {
 	Kind, SHA string
 	Bytes     int64
+	Source    *source
 }
 
 func (a *app) medium() (*medium, error) {
@@ -29,6 +29,15 @@ func (a *app) medium() (*medium, error) {
 	if errors.Is(e, sql.ErrNoRows) {
 		return nil, nil
 	}
+	if e != nil {
+		return nil, e
+	}
+	var src source
+	e = a.db.QueryRow("SELECT kind,sha,cpu,ram FROM media_source WHERE id=1").Scan(&src.Kind, &src.SHA, &src.CPU, &src.RAM)
+	if errors.Is(e, sql.ErrNoRows) {
+		return &m, nil
+	}
+	m.Source = &src
 	return &m, e
 }
 
@@ -96,8 +105,7 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(deadline)
 	_ = rc.SetWriteDeadline(deadline)
-	const limit = 4 << 30
-	r.Body = http.MaxBytesReader(w, r.Body, limit+65536)
+	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+65536)
 	parts, err := r.MultipartReader()
 	if err != nil {
 		fail(400, "Expected a lab package")
@@ -130,27 +138,45 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	head, err := io.ReadAll(io.LimitReader(part, 65536))
+	src, name, err := importAppliance(parts, part, f)
 	if err != nil {
-		fail(400, "Cannot read image")
+		fail(400, err.Error())
 		return
 	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(io.MultiReader(bytes.NewReader(head), part), limit+1))
-	if n > limit {
+	n, err := f.Seek(0, io.SeekCurrent)
+	if err != nil || n > maxUpload {
 		fail(413, "Image exceeds 4 GiB")
 		return
 	}
-	if err != nil || f.Sync() != nil || f.Close() != nil {
-		fail(507, "Upload interrupted or disk full")
-		return
-	}
-	kind := format(part.FileName(), head, n)
+	head := make([]byte, 65536)
+	read, _ := f.ReadAt(head, 0)
+	kind := format(name, head[:read], n)
+	m := medium{Kind: kind, SHA: src.SHA, Bytes: n}
 	if kind == "" {
-		fail(400, "Expected a live ISO, a standalone QCOW2 or a bootable raw disk")
+		driver := diskFormat(name, head[:read])
+		if driver == "" {
+			fail(400, "Unsupported image. Use ISO, QCOW2, raw, OVA, OVF with disk, single-file sparse VMDK or standalone VDI.")
+			return
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), deadline)
+		defer cancel()
+		if err = convert(ctx, f, driver, n); err != nil {
+			fail(422, err.Error())
+			return
+		}
+		h := sha256.New()
+		length, e := io.Copy(h, io.NewSectionReader(f, 0, maxUpload+1))
+		read, _ = f.ReadAt(head, 0)
+		if e != nil || length > maxUpload || format("lab.qcow2", head[:read], length) != "qcow2" {
+			fail(422, "Invalid conversion output")
+			return
+		}
+		m = medium{Kind: "qcow2", SHA: hex.EncodeToString(h.Sum(nil)), Bytes: length, Source: src}
+	}
+	if f.Sync() != nil || f.Close() != nil {
+		fail(507, "Cannot save disk")
 		return
 	}
-	m := medium{kind, hex.EncodeToString(h.Sum(nil)), n}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.organizer(r) {
@@ -177,6 +203,16 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 	if _, err = tx.Exec("INSERT OR REPLACE INTO media VALUES(1,?,?,?)", m.Kind, m.SHA, m.Bytes); err != nil {
 		fail(500, "Cannot save lab")
 		return
+	}
+	if _, err = tx.Exec("DELETE FROM media_source"); err != nil {
+		fail(500, "Cannot clear source")
+		return
+	}
+	if m.Source != nil {
+		if _, err = tx.Exec("INSERT INTO media_source VALUES(1,?,?,?,?)", src.Kind, src.SHA, src.CPU, src.RAM); err != nil {
+			fail(500, "Cannot save source")
+			return
+		}
 	}
 	if os.Rename(f.Name(), filepath.Join(a.mediaDir, m.SHA)) != nil {
 		fail(507, "Cannot save image")

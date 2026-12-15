@@ -67,6 +67,8 @@ func main() {
 		serve("/links/shell", 3, shell)
 	} else if len(os.Args) > 1 && os.Args[1] == "vm" {
 		runVM()
+	} else if len(os.Args) > 1 && os.Args[1] == "convert" {
+		runConverter()
 	} else {
 		if err := lab(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)

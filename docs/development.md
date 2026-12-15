@@ -42,8 +42,14 @@ npm install --prefix .tools --ignore-scripts playwright@1.66.0
 node scripts/labs.mjs
 node scripts/labs.mjs --iso
 node scripts/labs.mjs --qcow2
+node scripts/labs.mjs --ova
+node scripts/labs.mjs --ovf
+node scripts/labs.mjs --vmdk
+node scripts/labs.mjs --vdi
 ```
 
 Each run creates and removes a temporary Compose project. It signs in as organizer and two teams in headless Chrome, checks shell separation, reconnects, imports a tiny boot fixture and tests serial input/output, reset, power off and pause. No third-party guest OS is included.
+
+The appliance tests use the local VM image to generate disks from the sample boot sector. The OVA fixture includes a stream-optimized VMDK. The OVF fixture tests selecting the companion disk first. The tests also verify the converter's mounts, network mode, scratch cleanup and the displayed source format and hardware metadata.
 
 Please include the OS, Docker version, reproduction steps and expected behavior in issues. Remove all keys, codes, cookies and event data first.

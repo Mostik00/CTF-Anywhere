@@ -43,6 +43,7 @@ services:
       CTF_WORKERS: "1"
     volumes:
       - media:/media
+      - convert-link:/convert:ro
       - kali1:/slots/1/kali:ro
       - kali2:/slots/2/kali:ro
       - vm1:/slots/1/vm:ro
@@ -69,6 +70,21 @@ services:
   green-vm:
     <<: *vm
     volumes: [vm2:/links, guest2:/guest, "media:/media:ro,nocopy"]
+  converter:
+    <<: *worker
+    image: ctf-anywhere-vm:local
+    entrypoint: ["/worker", "convert"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 1
+    ulimits:
+      fsize: 4294967296
+    volumes: [convert-link:/links, convert-temp:/guest]
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /links/convert"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
 x-link: &link
   driver: local
   driver_opts:
@@ -77,6 +93,8 @@ x-link: &link
     o: "size=1m,uid=65532,gid=65532,mode=0700,nosuid,nodev,noexec"
 volumes:
   media: {}
+  convert-link: {}
+  convert-temp: {}
   board1: {}
   board2: {}
   kali1: *link

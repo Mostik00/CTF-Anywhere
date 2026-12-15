@@ -7,13 +7,15 @@ function renderLabs(s, changed) {
   slot.hidden = !admin && s.Phase !== 'running';
   if (slot.hidden) return;
   const m = s.Media;
-  const info = m ? escapeText(m.Kind.toUpperCase()) + ' · ' + (m.Bytes / 1048576).toFixed(2) + ' MiB' : 'No image loaded';
+  const src = m?.Source;
+  const info = m ? (src ? escapeText(src.Kind.toUpperCase()) + ' → ' : '') + escapeText(m.Kind.toUpperCase()) + ' · ' + (m.Bytes / 1048576).toFixed(2) + ' MiB' : 'No image loaded';
   if (admin) {
     slot.innerHTML = '<div class="eyebrow">TEAM LABS</div><div class="strip"><b>Kali terminal</b><small>' +
       (s.Workspace ? 'Available to players during play' : 'Disabled') +
       '</small></div><div class="strip"><b>VM or live ISO</b><small>' + info + '</small>' +
       (s.Phase === 'lobby' && s.VMWorker ? '<button class="ghost" id="import">' + (m ? 'Replace image' : '+ Import VM / ISO') + '</button>' : '') +
-      '</div>' + (m ? '<details><summary>Image SHA-256</summary><code>' + escapeText(m.SHA) + '</code></details>' : '') +
+      '</div>' + (src && (src.CPU || src.RAM) ? '<p>Appliance settings · ' + (src.CPU || '?') + ' vCPU · ' + (src.RAM || '?') + ' MiB. This demo uses 1 vCPU and 384 MiB per guest.</p>' : '') +
+      (m ? '<details><summary>Image SHA-256</summary>' + (src ? '<small>' + (src.Kind === 'ovf' ? 'Companion disk' : 'Uploaded file') + '</small><code>' + escapeText(src.SHA) + '</code><small>Converted template</small>' : '') + '<code>' + escapeText(m.SHA) + '</code></details>' : '') +
       (!s.Workspace || !s.VMWorker ? '<p>For interactive labs, run both commands in the project folder.</p><code>docker compose -f compose.yaml -f compose.labs.yaml build</code><code>docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never</code>' : '');
     return;
   }
@@ -77,10 +79,11 @@ async function connect(kind) {
 
 function importLab() {
   $('content').innerHTML = '<h2>Import a VM lab</h2><p>Use a trusted x86 BIOS image with a serial console or HTTP on port 80. Each team gets a disposable copy with 384 MiB RAM.</p>' +
-    '<form id="importLab"><button type="button" id="sample" class="ghost">Use sample live ISO</button><label>Live ISO, QCOW2 or raw disk · 4 GiB max<input name="image" type="file" required accept=".iso,.img,.raw,.qcow2"></label>' +
+    '<form id="importLab"><button type="button" id="sample" class="ghost">Use sample live ISO</button><label>OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw · 4 GiB max<input name="image" type="file" multiple required accept=".iso,.img,.raw,.qcow2,.ova,.ovf,.vmdk,.vdi"></label>' +
+    '<p>Choose one image or select an OVF and its matching disk together. Single-disk appliances convert to QCOW2 automatically.</p>' +
     '<label>Challenge title<input name="Title" maxlength="100" required></label><label>Player instructions<textarea name="Body" maxlength="4000" required></textarea></label>' +
     '<label>Answer in the guest<input name="Flag" maxlength="256" autocomplete="off" required></label><label>Points<input name="Points" type="number" value="300" min="1" max="10000" required></label>' +
-    '<button>' + (state.Media ? 'Replace current VM lab' : 'Add VM lab') + '</button><progress hidden max="100"></progress></form>';
+    '<button>' + (state.Media ? 'Replace current VM lab' : 'Add VM lab') + '</button><progress hidden max="100"></progress><small role="status"></small></form>';
   $('sample').onclick = () => {
     const files = new DataTransfer();
     files.items.add(new File([sampleISO()], 'serial-demo.iso', {type:'application/octet-stream'}));
@@ -95,21 +98,33 @@ function importLab() {
 
 function uploadLab(f) {
   if (upload) return;
-  const {image, Title, Body, Flag, Points} = Object.fromEntries(new FormData(f));
-  if (!image.size || image.size > 4 * 1024 ** 3) return notice('Choose an image of 1 byte to 4 GiB.');
+  const {Title, Body, Flag, Points} = Object.fromEntries(new FormData(f));
+  const files = Array.from(f.elements.image.files);
+  const descriptor = files.find(file => /\.ovf$/i.test(file.name));
+  const companion = files.find(file => /\.(vmdk|vdi)$/i.test(file.name));
+  if (descriptor && (!companion || files.length !== 2)) return notice('Select one OVF and its VMDK or VDI disk together.');
+  if (!descriptor && files.length !== 1) return notice('Choose one file or an OVF and disk pair.');
+  if (files.some(file => !file.size) || files.reduce((total,file) => total + file.size,0) > 4 * 1024 ** 3) return notice('Choose nonempty files up to 4 GiB total.');
   if (state.Media && !confirm('Replace the event’s existing image and VM challenge?')) return;
   const form = new FormData();
   form.append('challenge', JSON.stringify({Title, Body, Flag, Points:Number(Points)}));
-  form.append('image', image);
+  for (const file of descriptor ? [descriptor,companion] : files) form.append('image', file);
   const progress = f.querySelector('progress');
+  const status = f.querySelector('[role=status]');
+  status.textContent = 'Uploading…';
   progress.hidden = false;
   f.querySelectorAll('button').forEach(btn => btn.disabled = true);
   const xhr = upload = new XMLHttpRequest();
   xhr.open('POST','/media');
   xhr.upload.onprogress = e => { if (e.lengthComputable) progress.value = e.loaded/e.total*100; };
+  xhr.upload.onload = () => {
+    progress.removeAttribute('value');
+    status.textContent = companion || /\.ova$/i.test(files[0].name) ? 'Checking and converting the disk to QCOW2…' : 'Checking image…';
+  };
   xhr.onloadend = () => {
     upload = null;
     progress.hidden = true;
+    status.textContent = '';
     f.querySelectorAll('button').forEach(btn => btn.disabled = false);
     if (xhr.status !== 200) return notice(xhr.responseText || 'Upload interrupted.');
     $('modal').close();

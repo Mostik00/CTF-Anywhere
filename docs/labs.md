@@ -10,10 +10,20 @@ For your own image, choose a file, add player instructions, enter the exact answ
 
 | Input | Requirements |
 | --- | --- |
+| OVA | Select one uncompressed `.ova` tar archive. It must contain a single OVF descriptor and its VMDK or VDI at the top level. |
+| OVF | Select the `.ovf` and the original `.vmdk` or `.vdi` together in the same file picker. Keep the disk filename exactly as referenced. |
+| VMDK | One self-contained sparse `.vmdk` in `monolithicSparse` or `streamOptimized` format. Split disks and separate extent files are unsupported. |
+| VDI | One standalone, fixed or dynamically allocated `.vdi`. No differencing disks or snapshots. |
 | Live ISO | Bootable x86 BIOS CD image with an ISO 9660 signature. No installer disk. |
 | Raw disk | Bootable sector-aligned `.raw` or `.img` with an MBR signature. |
 | QCOW2 | Standalone v2 or v3 disk up to 32 GiB virtual size. No backing chain, external data, encryption or incompatible feature bits. |
-| All | Up to 4 GiB per upload, 30-minute transfer window. Provision room for the old and new files when replacing an image. Use media you have permission to run. |
+| All | Up to 4 GiB total per upload. Upload and conversion must finish within 30 minutes. Use media you have permission to run. |
+
+### Appliance conversion
+
+The offline converter turns VMDK and VDI disks, including those in appliances, into standalone QCOW2 templates. Allow up to **32 GiB virtual disk size** and **4 GiB converted file size**. Keep enough free Docker storage for the current template, the staged upload and two scratch files of up to 4 GiB each. A rejected conversion leaves the current lab in place.
+
+Use a single VM with one unencrypted disk. OVF descriptors are limited to 2 MiB. The organizer sees the declared CPU and RAM when available. They do not change the demo's guest allocation. The importer ignores appliance network settings and optional OVA manifest, certificate and NVRAM files. It does not authenticate signatures. Verify the source independently. The source SHA-256 covers the OVA archive, the companion disk for OVF, or the standalone disk. The second hash covers the converted template.
 
 The portal streams the file to an event volume under its digest. Each worker checks that digest before every boot. Header checks cannot prove an image is safe, bootable or compatible. A guest needs legacy BIOS support, 384 MiB RAM or less, one emulated x86 CPU, IDE storage and a text console on COM1 or an HTTP service on TCP 80 with DHCP on an e1000 NIC. Graphical-only guests, UEFI-only guests, desktop installers and larger OS images are outside this demo.
 
@@ -37,7 +47,7 @@ If a worker fails, check its health and logs. The first team uses blue, the seco
 
 ```sh
 docker compose -f compose.yaml -f compose.labs.yaml ps
-docker compose -f compose.yaml -f compose.labs.yaml logs --tail 30 blue-vm blue-kali
+docker compose -f compose.yaml -f compose.labs.yaml logs --tail 30 blue-vm blue-kali converter
 ```
 
 For an offline transfer, save all three images with `docker save -o interactive.tar ctf-anywhere:local ctf-anywhere-kali:local ctf-anywhere-vm:local`. Transfer the archive and both Compose files. Run `docker load -i interactive.tar` and use the two-file quick start with `up -d --no-build --wait --pull never`. Event data and private templates are excluded. No signed bundle or backup is implied.

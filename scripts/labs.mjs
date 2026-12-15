@@ -15,10 +15,23 @@ const env = {...process.env, CTF_PORT:port, CTF_ORIGIN:''};
 const docker = (...args) => execFileSync('docker', args, {env, encoding:'utf8'}).trim();
 const compose = (...args) => docker('compose','--progress','quiet','-p',project,'-f','compose.yaml','-f','compose.labs.yaml',...args);
 
-function qcow2(input) {
+const format = ['iso','qcow2','vmdk','vdi','ovf','ova'].find(f => process.argv.includes('--'+f)) || 'img';
+const descriptor = Buffer.from(`<Envelope xmlns:ovf="urn:ovf" xmlns:rasd="urn:rasd">
+  <References><File ovf:id="file1" ovf:href="demo.vmdk"/></References>
+  <DiskSection><Disk ovf:fileRef="file1"/></DiskSection>
+  <VirtualSystem><VirtualHardwareSection>
+    <Item><rasd:ResourceType>3</rasd:ResourceType><rasd:VirtualQuantity>2</rasd:VirtualQuantity></Item>
+    <Item><rasd:ResourceType>4</rasd:ResourceType><rasd:AllocationUnits>byte * 2^20</rasd:AllocationUnits><rasd:VirtualQuantity>512</rasd:VirtualQuantity></Item>
+  </VirtualHardwareSection></VirtualSystem></Envelope>`);
+function fixture(input) {
+  const driver = ['ova','ovf'].includes(format) ? 'vmdk' : format;
+  const opts = format === 'ova' ? '-o subformat=streamOptimized' : '';
+  const emit = format === 'ova' ?
+    'echo ' + descriptor.toString('base64') + ' | base64 -d >demo.ovf && tar cf - demo.ovf demo.vmdk' :
+    'cat demo.' + driver;
   return execFileSync('docker',['run','--rm','-i','--network','none','--read-only','--tmpfs','/tmp:size=8m',
     '--entrypoint','/bin/sh','ctf-anywhere-vm:local','-c',
-    'cat >/tmp/demo.img && qemu-img convert -f raw -O qcow2 /tmp/demo.img /tmp/demo.qcow2 && cat /tmp/demo.qcow2'],
+    'cd /tmp && cat >demo.img && qemu-img convert -f raw -O '+driver+' '+opts+' demo.img demo.'+driver+' && '+emit],
     {input,maxBuffer:4*1024*1024});
 }
 
@@ -48,12 +61,13 @@ async function command(p,cmd,expect) {
 }
 try {
   compose('up','-d','--no-build','--pull','never','--wait','--wait-timeout','90');
-  for (const service of ['blue-kali','green-kali','blue-vm','green-vm']) {
+  for (const service of ['blue-kali','green-kali','blue-vm','green-vm','converter']) {
     const [container]=JSON.parse(docker('inspect',compose('ps','-q',service)));
     assert.equal(container.HostConfig.NetworkMode,'none');
     assert.equal(container.HostConfig.ReadonlyRootfs,true);
     assert.equal(container.Config.User,'65532:65532');
     assert(!container.Mounts.some(x=>x.Type==='bind'));
+    if (service === 'converter') assert.deepEqual(container.Mounts.map(m=>m.Destination).sort(),['/guest','/links']);
   }
   browser=await chromium.launch({channel:'chrome',headless:true});
   const admin=await login(compose('exec','-T','portal','/ctf','key'));
@@ -63,21 +77,48 @@ try {
     await admin.getByText(name,{exact:true}).waitFor();
   }
   const [a,b]=await Promise.all((await admin.locator('#rank code').allTextContents()).map(login));
-  const useISO=process.argv.includes('--iso');
+  const useISO=format==='iso';
   await admin.locator('#import').click();
   const form=admin.locator('#importLab');
-  const useQCOW=process.argv.includes('--qcow2');
   if (useISO) {
     await form.locator('#sample').click();
   } else {
     const raw=Buffer.from(await admin.evaluate(()=>Array.from(sampleDisk().slice(0,512))));
     const disk=Buffer.alloc(1024*1024);
     raw.copy(disk);
-    await form.locator('input[type=file]').setInputFiles({name:useQCOW?'demo.qcow2':'demo.img', mimeType:'application/octet-stream',buffer:useQCOW?qcow2(disk):disk});
+    const files=[{name:'demo.'+(format==='ovf'?'vmdk':format), mimeType:'application/octet-stream',buffer:format==='img'?disk:fixture(disk)}];
+    if(format==='ovf') files.push({name:'demo.ovf',mimeType:'application/xml',buffer:descriptor});
+    await form.locator('input[type=file]').setInputFiles(files);
     for (const [k,v] of Object.entries({Title:'Serial test',Body:'Type a letter',Flag:'OK'})) await form.locator('[name='+k+']').fill(v);
   }
+  const saved=admin.waitForResponse(url+'/media');
   await form.getByRole('button',{name:'Add VM lab'}).click();
+  const response=await saved;
+  assert.equal(response.status(),200,await response.text());
   await admin.getByText(useISO?'First contact':'Serial test',{exact:true}).waitFor();
+  if (['ova','ovf','vmdk','vdi'].includes(format)) {
+    assert.match(await admin.locator('#tools').innerText(), new RegExp(format.toUpperCase()+' → QCOW2'));
+    if (['ova','ovf'].includes(format)) assert.match(await admin.locator('#tools').innerText(),/2 vCPU · 512 MiB/);
+    assert.equal(compose('exec','-T','converter','ls','-A','/guest'),'');
+  }
+  if (format==='ova') {
+    const template=(await response.json()).SHA;
+    const status=await admin.evaluate(async () => {
+      const body=new FormData();
+      body.append('challenge',JSON.stringify({Title:'Broken',Body:'Bad replacement',Flag:'bad',Points:1}));
+      const broken=new Uint8Array(512);
+      broken.set(new TextEncoder().encode('KDMV'));
+      broken[12]=1;
+      body.append('image',new Blob([broken]),'incomplete.vmdk');
+      return (await fetch('/media',{method:'POST',body})).status;
+    });
+    assert.equal(status,422);
+    assert.equal(compose('exec','-T','converter','ls','-A','/guest'),'');
+    await admin.reload();
+    await admin.getByText('Serial test',{exact:true}).waitFor();
+    assert.equal(await admin.locator('#tools details code').last().textContent(),template);
+    console.log('Passed failed replacement and scratch cleanup.');
+  }
   await admin.locator('#start button').click();
   for (const p of [a,b]) {
     await button(p,'Open Kali terminal');
@@ -111,10 +152,10 @@ try {
   await button(admin,'Pause');
   await b.waitForFunction(()=>!socket || socket.readyState===3,null,{timeout:5000});
   assert.deepEqual(errors,[]);
-  console.log('Passed '+(useISO?'ISO':useQCOW?'QCOW2':'raw disk')+' boot, serial I/O, reset, power off, pause and browser checks.');
+  console.log('Passed '+format.toUpperCase()+' boot, serial I/O, reset, power off, pause and browser checks.');
 } catch (e) {
   console.error(errors);
-  console.error(compose('logs','--tail','10','blue-vm','blue-kali','blue','portal'));
+  console.error(compose('logs','--tail','10','blue-vm','blue-kali','blue','portal','converter'));
   throw e;
 } finally {
   await browser?.close();

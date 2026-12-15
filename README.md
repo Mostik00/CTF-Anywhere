@@ -32,10 +32,12 @@ docker compose exec portal /ctf key
 | Three starter puzzles and a shared Lights out board per team | Invite codes and custom text puzzles |
 | Team-specific Lights out flags and one score per solve | Server timer, pause, resume and end |
 | Three Kali sessions per team with shared temporary files | Rotate codes and revoke team sessions |
-| VM serial console and guest HTTP through `lab web /` | One live ISO, standalone QCOW2 or raw disk challenge per event |
+| VM serial console and guest HTTP through `lab web /` | One [VM challenge](docs/labs.md) from OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw disk |
 | Standings refreshed every four seconds | SQLite storage for teams, submissions that scored and standings |
 
 The starter answers are in the source. Use them for practice. Each team shares one login, so everyone with its code can play as that team.
+
+**Bringing a VM?** Select a single-disk `.ova` on its own, or select the `.ovf` and its matching `.vmdk` or `.vdi` together. The offline converter prepares a QCOW2 template. Use a small x86 BIOS guest that runs with 384 MiB of RAM. [Check the image requirements](docs/labs.md#organizer) before uploading.
 
 ## Stop and resume
 
@@ -45,6 +47,8 @@ docker compose -f compose.yaml -f compose.labs.yaml start
 ```
 
 Pause before stopping to freeze the countdown. Scores and the uploaded template survive restarts. Puzzle boards, Kali files and VM changes are temporary. Retrieve the organizer key with `docker compose exec portal /ctf key`. Omit both `-f` arguments for puzzle-only events.
+
+**Updating an existing installation?** After updating the code, repeat the quick start's `build` and `up` commands with the same Compose project name and port. This creates the converter and replaces outdated containers while reusing the event volumes. The `start` command alone reuses the old containers.
 
 ## What this prototype isolates
 

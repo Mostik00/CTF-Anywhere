@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS session(hash TEXT PRIMARY KEY, team INTEGER, expires 
 CREATE TABLE IF NOT EXISTS challenge(id INTEGER PRIMARY KEY,title TEXT UNIQUE COLLATE NOCASE,category TEXT,body TEXT,points INTEGER,answer TEXT);
 CREATE TABLE IF NOT EXISTS solve(team INTEGER REFERENCES team(id),challenge INTEGER REFERENCES challenge(id),solved INTEGER, PRIMARY KEY(team,challenge));
 CREATE TABLE IF NOT EXISTS media(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sha TEXT,bytes INTEGER);
+CREATE TABLE IF NOT EXISTS media_source(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sha TEXT,cpu INTEGER,ram INTEGER);
 `
 
 func (a *app) seed() error {
