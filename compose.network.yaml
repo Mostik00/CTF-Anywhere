@@ -2,6 +2,10 @@
 name: ctf-anywhere-network
 x-private: &private
   image: ctf-anywhere-network:local
+  environment:
+    CTF_TEAM_KIB: ${CTF_TEAM_KIB:-1024}
+    CTF_TEAM_RATE: ${CTF_TEAM_RATE:-24}
+    CTF_TEAM_CONNECTIONS: ${CTF_TEAM_CONNECTIONS:-64}
   restart: "no"
   mem_limit: 64m
   cpus: 0.3
@@ -9,6 +13,9 @@ x-private: &private
   sysctls:
     net.ipv4.ip_forward: "1"
     net.ipv6.conf.all.disable_ipv6: "1"
+    # Do not let a few requests during guest boot consume every slot for minutes.
+    net.netfilter.nf_conntrack_tcp_timeout_syn_sent: "8"
+    net.netfilter.nf_conntrack_tcp_timeout_syn_recv: "8"
   healthcheck:
     test: ["CMD", "/network", "status"]
     interval: 3s

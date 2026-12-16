@@ -26,8 +26,15 @@ func TestDevicePolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls []string
-	g := gateway{policy: policy{cfg}, server: publicKey(t), run: func(stdin, name string, args ...string) string {
+	p, err := loadPolicy(cfg, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := gateway{policy: p, server: publicKey(t), run: func(stdin, name string, args ...string) string {
 		calls = append(calls, name+" "+strings.Join(args, " ")+" "+stdin)
+		if name == "nft" && args[0] == "-j" {
+			return testCounters
+		}
 		return ""
 	}}
 	now := time.Now()
@@ -54,7 +61,7 @@ func TestDevicePolicy(t *testing.T) {
 	l.Open = true
 	calls = nil
 	g.apply(l, now)
-	if !strings.Contains(calls[0], "active { 10.203.1.2 }") {
+	if !strings.Contains(calls[len(calls)-1], "active { 10.203.1.2 }") {
 		t.Fatal(calls)
 	}
 	for _, delta := range []time.Duration{4 * time.Second, 5 * time.Second} {
@@ -80,5 +87,59 @@ func TestDevicePolicy(t *testing.T) {
 	g.apply(l, now)
 	if g.peers[0] != "" || !g.last.IsZero() {
 		t.Fatal("registration after event end")
+	}
+}
+
+const testCounters = `{"nftables":[{"metainfo":{}},{"counter":{"name":"web","packets":1}},{"counter":{"name":"bandwidth","packets":0}},{"counter":{"name":"starts","packets":5}},{"counter":{"name":"capacity","packets":2}},{"counter":{"name":"denied","packets":9}}]}`
+
+func TestLimitsAndCounters(t *testing.T) {
+	cfg, _ := labnet.ForTeam("10.203.0.0/16", "green")
+	for key, bad := range map[string]string{"CTF_TEAM_KIB": "-1", "CTF_TEAM_RATE": "1/second", "CTF_TEAM_CONNECTIONS": "513"} {
+		_, err := loadPolicy(cfg, func(k string) string {
+			if k == key {
+				return bad
+			}
+			return ""
+		})
+		if err == nil {
+			t.Fatal("accepted invalid limit", key)
+		}
+	}
+	p, err := loadPolicy(cfg, func(string) string { return "128" })
+	if err != nil || strings.Count(p.rules(), "128 kbytes/second") != 2 || !strings.Contains(p.rules(), "ct count over 128") {
+		t.Fatal("limits absent")
+	}
+	for _, bad := range []string{"", "{}", strings.Replace(testCounters, "denied", "other", 1), strings.Replace(testCounters, "packets", "invalid", 1)} {
+		if _, ok := readCounters(bad); ok {
+			t.Fatal("incomplete telemetry")
+		}
+	}
+	if c, ok := readCounters(testCounters); !ok || c["starts"] != 5 || c["capacity"] != 2 || c["denied"] != 9 {
+		t.Fatal(c)
+	}
+}
+
+func TestMissingCountersBlockRenewal(t *testing.T) {
+	cfg, _ := labnet.ForTeam("10.203.0.0/16", "blue")
+	p, err := loadPolicy(cfg, func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	key := publicKey(t)
+	var flushed, renewed bool
+	g := gateway{policy: p, server: publicKey(t), peers: [3]string{key}, owner: strings.Repeat("a", 64), last: now}
+	g.run = func(input, name string, args ...string) string {
+		if strings.Contains(input, "add element") {
+			renewed = true
+		}
+		if name == "conntrack" {
+			flushed = true
+		}
+		return ""
+	}
+	l := labnet.Lease{Server: g.server, Target: g.Target, Owner: g.owner, Sent: now.UnixMilli(), Keys: g.peers, Open: true}
+	if _, ok := g.apply(l, now); ok || !flushed || renewed || !g.last.IsZero() {
+		t.Fatal("missing counter must withdraw the lease")
 	}
 }

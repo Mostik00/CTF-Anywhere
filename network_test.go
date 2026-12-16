@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestNetworkMode(t *testing.T) {
 	a, err := openApp(t.TempDir())
@@ -16,6 +19,20 @@ func TestNetworkMode(t *testing.T) {
 	admin.call("login", input{Code: a.key}, 200)
 	admin.call("team", input{Name: "First"}, 200)
 	p.call("login", input{Code: admin.view().Teams[0].Code}, 200)
+	a.links[0].seen = time.Now()
+	a.links[0].status.Server = "online"
+	a.links[0].status.Drops.Capacity = 10
+	a.links[0].status.Limits.Connections = 64
+	if n := admin.view().Networks[0]; n.Drops == nil || n.Drops.Capacity != 10 || n.Limits == nil || n.Limits.Connections != 64 {
+		t.Fatal("missing organizer gateway statistics")
+	}
+	if n := p.view().Networks[0]; n.Drops != nil || n.Limits != nil {
+		t.Fatal("team received organizer statistics")
+	}
+	a.links[0].seen = time.Now().Add(-5 * time.Second)
+	if n := admin.view().Networks[0]; n.Online || n.Drops != nil || n.Limits != nil {
+		t.Fatal("offline gateway reported stale counters")
+	}
 	lease, _ := a.networkState(1)
 	owner, open := lease.Owner, lease.Open
 	if len(owner) != 64 || open || p.view().LabAddress != "" {

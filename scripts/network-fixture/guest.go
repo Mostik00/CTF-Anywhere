@@ -14,6 +14,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	sample := make([]byte, 256<<10)
+	http.HandleFunc("/sample", func(w http.ResponseWriter, r *http.Request) {
+		w.Write(sample)
+	})
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		for {
 			if _, err := w.Write(id); err != nil || r.URL.Path != "/stream" {

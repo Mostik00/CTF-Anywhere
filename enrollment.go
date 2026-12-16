@@ -11,6 +11,8 @@ import (
 )
 
 type networkView struct {
+	Limits                                      *labnet.Limits `json:",omitempty"`
+	Drops                                       *labnet.Drops  `json:",omitempty"`
 	Team                                        int
 	Pending                                     int
 	Online, Isolated, Emergency, Open, WebReply bool
@@ -47,6 +49,10 @@ func (a *app) networkViews(me int, session string) ([]networkView, error) {
 		}
 		v := networkView{Team: team, Emergency: global, Isolated: blocked, Online: link.online(), Devices: []deviceView{}}
 		if me == 0 {
+			if v.Online {
+				v.Limits = &link.status.Limits
+				v.Drops = &link.status.Drops
+			}
 			if err := a.db.QueryRow("SELECT count(*) FROM enrollment WHERE team=? AND expires>?", team, a.now()).Scan(&v.Pending); err != nil {
 				return nil, err
 			}

@@ -16,7 +16,11 @@ type Lease struct {
 	Keys                  [3]string
 }
 
+type Limits struct{ KiB, Rate, Connections int }
+type Drops struct{ Bandwidth, Starts, Capacity, Denied uint64 }
 type Status struct {
+	Limits     Limits
+	Drops      Drops
 	Server     string
 	Handshakes [3]int64
 	WebReply   bool

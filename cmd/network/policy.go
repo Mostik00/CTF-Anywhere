@@ -2,24 +2,70 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
-	"github.com/Mostik00/CTF-Anywhere/internal/labnet"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Mostik00/CTF-Anywhere/internal/labnet"
 )
 
-type policy struct{ labnet.Addresses }
+type policy struct {
+	labnet.Addresses
+	labnet.Limits
+}
+
+func loadPolicy(cfg labnet.Addresses, env func(string) string) (policy, error) {
+	p := policy{cfg, labnet.Limits{KiB: 1024, Rate: 24, Connections: 64}}
+	for _, v := range []struct {
+		name     string
+		value    *int
+		min, max int
+	}{
+		{"CTF_TEAM_KIB", &p.KiB, 64, 16384},
+		{"CTF_TEAM_RATE", &p.Rate, 1, 256},
+		{"CTF_TEAM_CONNECTIONS", &p.Connections, 2, 512},
+	} {
+		raw := env(v.name)
+		if raw == "" {
+			continue
+		}
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < v.min || n > v.max {
+			return policy{}, fmt.Errorf("%s must be between %d and %d", v.name, v.min, v.max)
+		}
+		*v.value = n
+	}
+	return p, nil
+}
 
 // Only the exact translated destination may traverse the link. The timeout
 // applies in both directions, including packets in existing connections.
 func (p policy) rules() string {
 	return fmt.Sprintf(`table inet ctfa {
   counter web {}
+  counter bandwidth {}
+  counter starts {}
+  counter capacity {}
+  counter denied {}
   set active {
     type ipv4_addr
     flags timeout
     timeout 3s
+  }
+  chain budget {
+    type filter hook prerouting priority raw; policy accept;
+    iifname "wg0" limit rate over %[2]d kbytes/second burst 64 kbytes counter name bandwidth drop
+    iifname "lab0" limit rate over %[2]d kbytes/second burst 64 kbytes counter name bandwidth drop
+    iifname "wg0" ip saddr @active ip daddr %[1]s tcp dport 80 tcp flags & (syn | ack) == syn limit rate over %[3]d/second burst %[3]d packets counter name starts drop
+    iifname "wg0" ip saddr @active ip daddr %[1]s tcp dport 80 accept
+    iifname "wg0" ip saddr @active ip daddr %[1]s icmp type echo-request limit rate 10/second burst 10 packets accept
+    iifname "wg0" counter name denied drop
+    iifname "lab0" meta nfproto ipv4 udp sport 68 udp dport 67 accept
+    iifname "lab0" ip saddr 10.0.2.15 ip daddr 10.0.2.10 tcp sport 80 tcp flags & (ack | rst) != 0 accept
+    iifname "lab0" ip saddr 10.0.2.15 ip daddr 10.0.2.10 icmp type echo-reply accept
+    iifname "lab0" counter name denied drop
   }
   chain input {
     type filter hook input priority filter; policy drop;
@@ -38,18 +84,20 @@ func (p policy) rules() string {
   }
   chain forward {
     type filter hook forward priority filter; policy drop;
-    ct state invalid drop
+    ct state invalid counter name denied drop
+    iifname "wg0" ct state new tcp dport 80 ct count over %[4]d counter name capacity drop
     iifname "wg0" oifname "lab0" ip saddr @active ip daddr 10.0.2.15 ct original ip daddr %[1]s ct status dnat ct direction original tcp dport 80 accept
     iifname "wg0" oifname "lab0" ip saddr @active ip daddr 10.0.2.15 ct original ip daddr %[1]s ct status dnat ct direction original icmp type echo-request accept
     iifname "lab0" oifname "wg0" ip saddr 10.0.2.15 ip daddr @active ct direction reply ct status dnat ct state established tcp sport 80 tcp flags & (syn | ack) == (syn | ack) counter name web
     iifname "lab0" oifname "wg0" ip saddr 10.0.2.15 ip daddr @active ct direction reply ct status dnat ct state established accept
+    counter name denied
   }
   chain post {
     type nat hook postrouting priority srcnat; policy accept;
     oifname "lab0" ip daddr 10.0.2.15 ct status dnat snat ip to 10.0.2.10
   }
 }
-`, p.Target)
+`, p.Target, p.KiB, p.Rate, p.Connections)
 }
 
 type gateway struct {
@@ -141,10 +189,7 @@ func (g *gateway) apply(l labnet.Lease, now time.Time) (labnet.Status, bool) {
 			}
 		}
 	}
-	if l.Open {
-		g.heartbeat(now)
-	}
-	status := labnet.Status{Server: g.server}
+	status := labnet.Status{Server: g.server, Limits: g.Limits}
 	if g.peers != [3]string{} {
 		for _, line := range strings.Split(g.run("", "wg", "show", "wg0", "latest-handshakes"), "\n") {
 			fields := strings.Fields(line)
@@ -160,16 +205,45 @@ func (g *gateway) apply(l labnet.Lease, now time.Time) (labnet.Status, bool) {
 	}
 	// Observe only the counter of permitted TCP handshake responses. No
 	// active checks from the gateway and no guest content enters the portal.
-	fields := strings.Fields(g.run("", "nft", "list", "counter", "inet", "ctfa", "web"))
-	for i, field := range fields {
-		if field == "packets" && i+1 < len(fields) {
-			n, err := strconv.ParseUint(fields[i+1], 10, 64)
-			if err == nil && n > g.packets && l.Open {
-				g.lastWeb = now
+	counts, ok := readCounters(g.run("", "nft", "-j", "list", "counters", "table", "inet", "ctfa"))
+	if !ok {
+		g.block()
+		return labnet.Status{}, false
+	}
+	status.Drops = labnet.Drops{Bandwidth: counts["bandwidth"], Starts: counts["starts"], Capacity: counts["capacity"], Denied: counts["denied"]}
+	if counts["web"] > g.packets && l.Open {
+		g.lastWeb = now
+	}
+	g.packets = counts["web"]
+	status.WebReply = l.Open && now.Sub(g.lastWeb) < 30*time.Second
+	if l.Open {
+		g.heartbeat(now)
+	}
+	return status, true
+}
+
+func readCounters(raw string) (map[string]uint64, bool) {
+	var out struct {
+		Nftables []struct {
+			Counter *struct {
+				Name    string
+				Packets *uint64
 			}
-			g.packets = n
 		}
 	}
-	status.WebReply = l.Open && now.Sub(g.lastWeb) < 30*time.Second
-	return status, true
+	if json.Unmarshal([]byte(raw), &out) != nil {
+		return nil, false
+	}
+	m := map[string]uint64{}
+	for _, obj := range out.Nftables {
+		if c := obj.Counter; c != nil && c.Packets != nil {
+			m[c.Name] = *c.Packets
+		}
+	}
+	for _, key := range []string{"web", "bandwidth", "starts", "capacity", "denied"} {
+		if _, ok := m[key]; !ok {
+			return nil, false
+		}
+	}
+	return m, true
 }

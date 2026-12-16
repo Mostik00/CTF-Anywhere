@@ -1,6 +1,7 @@
 // Two actual WireGuard clients and two QEMU guests. No live event volumes,
 // external VPN listeners, host network configuration or player keys required.
 import {createSocket} from 'node:dgram';
+import {observe} from './network-soak.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -16,6 +17,17 @@ const origin = 'http://127.0.0.1:' + port;
 const env = {...process.env, CTF_PORT:port, CTF_ORIGIN:'', CTF_NET_POOL:'10.203.0.0/16', COMPOSE_PROFILES:''};
 // Optional Docker Desktop check via host forwarding, bound to loopback only.
 const desktop=process.argv.includes('--desktop');
+const limits=process.argv.includes('--limits');
+const recovery=process.argv.includes('--recovery');
+const peers=process.argv.includes('--peers');
+const extended=process.argv.includes('--soak');
+const sample=process.argv.includes('--sample');
+if((extended || sample) && (limits || desktop || (extended && sample))){
+  throw Error('Select --sample or --soak alone, with internal transport and standard limits.');
+}
+Object.assign(env,limits
+  ? {CTF_TEAM_KIB:'64',CTF_TEAM_RATE:'4',CTF_TEAM_CONNECTIONS:'3'}
+  : {CTF_TEAM_KIB:'1024',CTF_TEAM_RATE:'24',CTF_TEAM_CONNECTIONS:'64'});
 env.CTF_NET_BIND='127.0.0.1';
 env.CTF_BLUE_PORT='51821';
 env.CTF_GREEN_PORT='51822';
@@ -55,15 +67,15 @@ function session() {
   };
 }
 
-async function enroll(team,host,player) {
-  const id=docker('run','-d','--pull','never','--name',project+'-'+team,
+async function enroll(team,host,player,device=team) {
+  const id=docker('run','-d','--pull','never','--name',project+'-'+device,
     '--network',desktop?'bridge':project+'_'+team+'-transport','--read-only','--tmpfs','/tmp:size=1m',
     '--cap-drop','ALL','--cap-add','NET_ADMIN','--cap-add','NET_RAW',
-    '--entrypoint','sleep','ctf-anywhere-network:local','600');
+    '--entrypoint','sleep','ctf-anywhere-network:local',extended?'16200':'1200');
   clients.push(id);
-  const pub=shell(team,'ip link add wg0 type wireguard; wg genkey | wg set wg0 private-key /dev/stdin; wg show wg0 public-key');
+  const pub=shell(device,'ip link add wg0 type wireguard; wg genkey | wg set wg0 private-key /dev/stdin; wg show wg0 public-key');
   const Code=await host('invite',{ID:team==='blue'?1:2});
-  const {Address,Target:target,Server:key,Endpoint}=await player('enroll',{Code,Name:team,PublicKey:pub});
+  const {Address,Target:target,Server:key,Endpoint}=await player('enroll',{Code,Name:device,PublicKey:pub});
   const addr=Address+'/32';
   assert.equal(target,targets[team]);
   const port=team==='blue'?env.CTF_BLUE_PORT:env.CTF_GREEN_PORT;
@@ -71,22 +83,115 @@ async function enroll(team,host,player) {
   if(desktop) assert.equal(compose('port','--protocol','udp',team+'-ingress','51820'),Endpoint);
   // Deliberately widen only the disposable client's routes. Server policy
   // must still prevent access to the wrong team and the untranslated guest.
-  local(team,'wg','set','wg0','peer',key,'endpoint',desktop?'host.docker.internal:'+port:team+'-ingress:51820',
+  local(device,'wg','set','wg0','peer',key,'endpoint',desktop?'host.docker.internal:'+port:team+'-ingress:51820',
     'allowed-ips','10.203.0.0/16,10.0.2.15/32');
-  shell(team,'ip addr add '+addr+' dev wg0; ip link set wg0 mtu 1380 up; ip route add 10.203.0.0/16 dev wg0; ip route add 10.0.2.15/32 dev wg0');
+  shell(device,'ip addr add '+addr+' dev wg0; ip link set wg0 mtu 1380 up; ip route add 10.203.0.0/16 dev wg0; ip route add 10.0.2.15/32 dev wg0');
+  return Address;
 }
 
 function read(team,ip=targets[team],port=80) {
   return shell(team,'{ timeout 2 wget -qO- http://'+ip+':'+port+'/ || echo blocked; } 2>/dev/null');
 }
 
-async function ready(team) {
+async function ready(team,ip=targets[team]) {
   for(let i=0;i<36;i++) {
-    const id=read(team);
+    const id=read(team,ip);
     if (/^[a-f0-9-]{36}$/.test(id)) return id;
     await sleep(1000);
   }
   throw Error(team+' guest did not respond');
+}
+
+async function checkPeers(host,blue,first,second){
+  const extra='blue-second';
+  assert.equal(await enroll('blue',host,blue,extra),'10.203.1.3');
+  await sleep(2000);
+  assert.equal(await ready(extra,targets.blue),first);
+  assert.equal(read('blue'),first);
+  const counts=async()=> (await host('state')).Networks[0].Drops.Denied;
+  const before=await counts();
+  for(const [device,address] of [['blue','10.203.1.3'],[extra,'10.203.1.2']]){
+    local(device,'ping','-c','1','-W','2',targets.blue);
+    assert.equal(shell(device,'if ping -c 1 -W 1 '+address+' >/dev/null; then echo reachable; else echo blocked; fi'),'blocked');
+  }
+  await sleep(1500);
+  assert.ok((await counts())>=before+2,'gateway did not observe both peer denials');
+  const device=(await blue('state')).Networks[0].Devices.find(d=>d.Name===extra);
+  docker('exec','-d',project+'-'+extra,'sh','-c','wget -qO /tmp/stream http://'+targets.blue+'/stream');
+  await sleep(1400);
+  const bytes=()=>Number(shell(extra,'wc -c </tmp/stream'));
+  assert.ok(bytes()>0);
+  await host('revoke',{ID:device.ID});
+  await sleep(4000);
+  const stopped=bytes();
+  assert.equal(read(extra,targets.blue),'blocked');
+  assert.equal(bytes(),stopped,'revoked peer still receiving bytes');
+  assert.equal(read('blue'),first);
+  assert.equal(read('green'),second);
+  console.log('Two devices shared one guest. Peer traffic failed in both directions and individual revocation stopped a live stream.');
+}
+
+// Only the bundled fixture is used. Lower the test budgets so a handful
+// of ordinary HTTP requests exercises each limit.
+async function checkLimits(host,first,second) {
+  const url='http://'+targets.blue;
+  const blueJob=cmd=>docker('exec','-d',project+'-blue','sh','-c',cmd);
+  const drops=async()=> (await host('state')).Networks[0].Drops;
+  const reset=async()=>{
+    await host('isolate',{ID:1});
+    await sleep(2200);
+    await host('restore',{ID:1});
+    await sleep(2200);
+  };
+  await reset();
+  blueJob('timeout 12 wget -qO /dev/null '+url+'/sample');
+  await sleep(2200);
+  assert.equal(read('green'),second);
+  assert.ok((await drops()).Bandwidth>0,'no bandwidth limit observed, rebuild ctfa-network-fixture:test');
+  await reset();
+  shell('blue','for n in 1 2 3 4 5 6 7 8; do timeout 3 wget -qO /dev/null '+url+'/ & done; wait');
+  await sleep(1400);
+  assert.ok((await drops()).Starts>0,'connection rate cap not observed');
+  await reset();
+  for(let i=1;i<=3;i++) blueJob('timeout 24 wget -qO /tmp/hold'+i+' '+url+'/stream');
+  await sleep(1400);
+  shell('blue','for n in 1 2 3; do test -s /tmp/hold$n; done');
+  const before=await drops();
+  assert.equal(read('blue'),'blocked');
+  assert.equal(read('green'),second);
+  await sleep(1300);
+  assert.ok((await drops()).Capacity>before.Capacity,'concurrency cap not observed');
+  await reset();
+  assert.equal(await ready('blue'),first);
+  console.log('All three team budgets enforced. Green responded while Blue was limited.');
+}
+
+async function checkRecovery(host,blue,green) {
+  await host('isolate',{ID:2});
+  await sleep(2100);
+  compose('stop','--timeout','2','portal');
+  await sleep(4200);
+  assert.equal(read('blue'),'blocked');
+  assert.equal(read('green'),'blocked');
+  // Allow both disposable VM leases (15 s) to expire too.
+  await sleep(13000);
+  compose('up','-d','--no-deps','--no-build','--pull','never','--wait','portal');
+  await sleep(2300);
+  const recovered=await host('state');
+  assert.ok(recovered.Networks[1].Isolated);
+  assert.equal(recovered.Teams.find(t=>t.ID===1).Score,10);
+  for(const player of [blue,green]) {
+    const v=await player('state');
+    assert.ok(!v.Networks[0].Open && v.Networks[0].Devices[0].Applied);
+    assert.equal(v.VMState,'stopped');
+    await player('boot');
+  }
+  await ready('blue');
+  assert.equal(read('green'),'blocked');
+  await host('restore',{ID:2});
+  const next=await ready('green');
+  console.log('Portal outage closed both leases. Scores, isolation and enrolled devices survived recovery.');
+  return next;
 }
 
 try {
@@ -109,11 +214,15 @@ try {
     const link=compose('ps','-q',team+'-link');
     assert.equal(docker('inspect','-f','{{.HostConfig.NetworkMode}}',link),'none');
     assert.equal(compose('exec','-T',team+'-link','ip','route','show','default'),'');
+    assert.equal(compose('exec','-T',team+'-link','cat','/proc/sys/net/ipv6/conf/all/disable_ipv6'),'1');
+    for(const state of ['sent','recv']){
+      assert.equal(compose('exec','-T',team+'-link','cat','/proc/sys/net/netfilter/nf_conntrack_tcp_timeout_syn_'+state),'8');
+    }
     assert.equal(compose('exec','-T',team+'-link','wg','show','wg0','peers'),'');
     await enroll(team,host,team==='blue'?blue:green);
   }
   console.log('Two enrolled devices, isolated namespaces, no lab default routes.');
-  await host('start',{Minutes:10});
+  await host('start',{Minutes:extended?270:20});
   assert.equal((await blue('state')).LabAddress, targets.blue);
   assert.equal((await green('state')).LabAddress, targets.green);
   await blue('boot');
@@ -133,6 +242,15 @@ try {
   await sleep(1500);
   const stats=await net(blue);
   assert.ok(stats.WebReply && stats.Devices[0].Recent && stats.Devices[0].Mine && stats.Open);
+  assert.ok(!('Drops' in stats) && !('Limits' in stats));
+  for(const n of (await host('state')).Networks) {
+    assert.ok(n.Drops.Denied>0);
+    assert.equal(n.Limits.Connections,Number(env.CTF_TEAM_CONNECTIONS));
+  }
+  await blue('submit',{ID:-2,Flag:'ok'});
+  if(peers) await checkPeers(host,blue,first,second);
+  if(extended || sample) await observe({project,docker,compose,targets,ids:{blue:first,green:second},read,local,host,extended});
+  if(limits) await checkLimits(host,first,second);
   await host('isolate',{ID:1});
   await sleep(2500);
   assert.equal(read('blue'),'blocked');
@@ -171,10 +289,11 @@ try {
   assert.notEqual(await ready('blue'),first);
   assert.equal(read('green'),second);
   console.log('Reset replaced only the assigned guest.');
+  const expectedGreen=recovery ? await checkRecovery(host,blue,green) : second;
   await host('revoke',{ID:stats.Devices[0].ID});
   await sleep(2100);
   assert.equal(read('blue'),'blocked');
-  assert.equal(read('green'),second);
+  assert.equal(read('green'),expectedGreen);
   await host('rotate',{ID:2});
   await sleep(2000);
   assert.match(admin('green','status'),/devices=false,false,false/);

@@ -32,6 +32,13 @@ For a private LAN, configure these settings **before startup** using a dedicated
 | `CTF_GREEN_PORT` | `51822` | Host UDP port for Green |
 | `CTF_NET_POOL` | `10.203.0.0/16` | Select an aligned private IPv4 /16 disjoint from player, venue, host and Docker networks. The guest's `10.0.0.0/16` is rejected |
 | `CTF_ORIGIN` | empty | Set the exact HTTPS portal origin for remote browser access |
+| `CTF_TEAM_KIB` | 1024 | Per-team traffic allowance in KiB/s in each direction, from 64 to 16384 |
+| `CTF_TEAM_RATE` | 24 | Per-team TCP starts per second, from 1 to 256 |
+| `CTF_TEAM_CONNECTIONS` | 64 | Concurrent tracked web connections per team, from 2 to 512 |
+
+Incomplete TCP handshakes count toward the team limit. Each private namespace expires them after eight seconds of inactivity so attempts during VM boot cannot hold slots for minutes. The engine must support the two per-network TCP handshake timeout settings in the Compose file.
+
+On Windows, Docker can report “forbidden by its access permissions” for a reserved UDP port. Check `netsh interface ipv4 show excludedportrange protocol=udp` and choose two free ports outside those ranges. For example, put `CTF_BLUE_PORT=41821` and `CTF_GREEN_PORT=41822` on separate lines in a local `.env.practice` file and add `--env-file .env.practice` after `docker compose` in each command. Confirm those ports are free on your host first.
 
 Keep the portal on loopback behind a [trusted HTTPS proxy](hosting.md#private-lan-or-private-vps). Configure venue DNS, certificates and client isolation before disconnecting internet access. Permit only HTTPS and the two selected UDP ports to the event server from the player network. Confirm the venue allows UDP. Do not expose administration, Docker, QEMU or guest services directly. A split tunnel cannot isolate laptops on the underlying Wi-Fi.
 
@@ -88,6 +95,28 @@ node -e "require('node:fs').writeFileSync('practice.iso',require('node:child_pro
 ```
 
 Use the [two-device offline worksheet](venue-test.md) for the physical milestone. Neither Docker test verifies a venue router or two player computers.
+
+## 5. Check isolation and recovery
+
+Rebuild the portal, both worker images and the test fixture after updating. Run the following checks from the project root with Docker running. Each network check creates its own disposable project. Keep the Internet disconnected if you want to verify that all required images are cached.
+
+| Command | What it checks |
+| --- | --- |
+| `node scripts/network.mjs --peers` | Adds a second device to Blue, checks that both reach the same guest, confirms device-to-device traffic is blocked in both directions and revokes one device during an active transfer. Add `--desktop` to use loopback UDP ports |
+| `node scripts/network.mjs --limits --recovery` | Applies deliberately small test budgets, checks drop counters and Green's availability, stops the disposable portal until both VM leases expire, then verifies scores, device registrations and team isolation after restart |
+| `node scripts/network.mjs --sample` | Runs the workload recorder for at least one minute with the standard budgets and internal transport |
+| `node scripts/network.mjs --soak` | Runs the same workload for at least four hours. Keep the host awake and allow extra time for VM startup and the regression checks |
+| `node scripts/check-kvm.mjs` | Starts a separate paused QEMU process without a disk or network. Checks that KVM actually initialized using the [QEMU monitor](https://www.qemu.org/docs/master/interop/qemu-qmp-ref.html) |
+
+The soak uses two WireGuard clients and two disposable guests. Each client checks its assigned guest ID and fetches a 256 KiB sample every few seconds. The monitor checks team isolation, scores, service health and worker OOM kills. It records cumulative HTTP latency and transfer rate, VM worker CPU time, memory usage, temporary storage, connection counts and gateway drops in `dist/ctfa-network-*.jsonl`. The client clock has roughly 10 ms resolution. A measurement ending with `completed` still requires the remainder of the regression to exit successfully. A short sample cannot establish four-hour stability or a supported capacity.
+
+If QEMU reports a permissions error, a Linux organizer can supply the verified numeric group that owns the engine's KVM device as the only argument to `scripts/check-kvm.mjs`. The extra group applies only to the disposable probe. Never use an unrelated group or make the device world-writable. A successful probe leaves the practice workers on software emulation. Tournament VM mode remains disabled.
+
+### Interpreting the organizer counters
+
+All devices on a team share the same budgets. The gateway reports cumulative dropped packet counts since it started. **Bandwidth** covers each direction separately with a 64 KiB burst. **Starts** counts excess TCP connection attempts, including retries. **Capacity** counts packets rejected at the connection ceiling. **Policy** includes blocked destinations, closed leases and excess echo traffic. These counts exclude packets rejected by WireGuard before decryption. A count alone cannot identify player intent.
+
+The gateway installs [nftables rules](https://netfilter.org/projects/nftables/manpage.html) before enabling the tunnel. It refuses startup for invalid limits or missing required kernel features. Traffic exceeding an allowance is dropped, so clients may retry. These limits cover traffic inside the team's network. They do not reserve host CPU or control encrypted packets arriving at the host's UDP listeners. Set limits before an event. Recreating gateways invalidates profiles.
 
 ## How isolation works
 

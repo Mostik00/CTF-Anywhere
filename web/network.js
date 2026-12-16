@@ -32,6 +32,8 @@ function renderNetwork(s) {
       '<div class="network-status"><span>'+access+'</span>'+
       (admin?'':'<span>VM · '+escapeText(s.VMState||'off')+'</span>')+
       '<span>Web · '+(n.WebReply?'Port 80 replied recently':n.Open?'Waiting for a visit':'Unavailable')+'</span></div>'+
+      (admin && n.Limits && n.Drops ? '<small>Per team · '+n.Limits.KiB+' KiB/s each way · '+n.Limits.Rate+' starts/s · '+n.Limits.Connections+' TCP connections</small>'+
+       '<small>Dropped packets since startup · Bandwidth '+n.Drops.Bandwidth+' · Starts '+n.Drops.Starts+' · Capacity '+n.Drops.Capacity+' · Policy '+n.Drops.Denied+'</small>':'')+
       devices+(n.Pending?'<div class="strip"><small>'+n.Pending+' pending</small>'+networkButton('cancelInvites',n.Team,'Cancel invitations')+'</div>':'')+
       '<div class="strip">'+controls+'</div></article>');
   }

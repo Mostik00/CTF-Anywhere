@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-
 	"strings"
 	"time"
 
@@ -91,9 +90,15 @@ func link(team, pool string) {
 	if err != nil {
 		log.Fatal(err)
 	}
-	p := policy{cfg}
+	p, err := loadPolicy(cfg, os.Getenv)
+	if err != nil {
+		log.Fatal(err)
+	}
 	g := gateway{policy: p, run: run}
 	run(p.rules(), "nft", "-f", "-")
+	if _, ok := readCounters(run("", "nft", "-j", "list", "counters", "table", "inet", "ctfa")); !ok {
+		log.Fatal("missing network policy counters")
+	}
 	run("", "ip", "tuntap", "add", "dev", "lab0", "mode", "tap", "user", "65532")
 	run("", "ip", "addr", "add", "10.0.2.10/24", "dev", "lab0")
 	run("", "ip", "link", "set", "lab0", "up")
@@ -151,7 +156,7 @@ func main() {
 		return
 	}
 	if len(args) == 0 {
-		log.Fatal("expected status, register or revoke")
+		log.Fatal("expected status")
 	}
 	for _, arg := range args {
 		if strings.ContainsAny(arg, " \t\r\n") {
