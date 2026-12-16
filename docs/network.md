@@ -8,15 +8,23 @@ Two teams can each use up to three devices to reach their own copy of a trusted 
 
 Use x86-64 Linux containers with Docker Compose 2.24.4 or newer, kernel WireGuard, nftables with IPv4 NAT and timeouts, connection tracking and `/dev/net/tun`. The Linux engine must support moving a WireGuard interface between container network namespaces. Keep the [VM memory and storage budget](labs.md#vm-resources). Install the [WireGuard client](https://www.wireguard.com/install/) on each player device before going offline.
 
-Use a new project name for each event. Run commands from the repository root. The examples below use `ctfa-practice` and assume free ports 8080 TCP, 51821 UDP and 51822 UDP. Use the same project name and all three Compose files throughout.
+Use a new project name for each event. Run commands from the repository root. The examples below use `ctfa-practice` and assume free ports 8080 TCP, 51821 UDP and 51822 UDP. Keep the same project name throughout. The practice entry point includes the three underlying Compose files and removes the hosted shells and their socket volumes.
 
 ```sh
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml build portal blue-vm blue-link
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml up -d --no-build --pull never --wait
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml exec -T portal /ctf key
+docker compose -p ctfa-practice -f compose.practice.yaml build portal blue-vm blue-link
+docker compose -p ctfa-practice -f compose.practice.yaml up -d --no-build --pull never --wait
+docker compose -p ctfa-practice -f compose.practice.yaml exec -T portal /ctf key
 ```
 
 Build once with internet access. The three images include both teams' services. For repeat offline starts use only the second and third commands. Do not post the organizer key in chat or share it with players.
+
+To move practice to a second computer, [export the offline kit](offline.md). If the host cannot run the gateways, start a separate [puzzles-only event](hosting.md) with a different project name.
+
+### Upgrading an event
+
+Finish play before upgrading. Save results and back up your stopped event and media volumes. Keep the **original mode, project name and port settings**. The first upgraded startup records the mode in the event database. Older events lack this label. The portal checks for conflicting saved network or VM data, but an event with no device history can be ambiguous. A later mode mismatch stops the portal before it renews any leases. Restore the original configuration to reopen it.
+
+The former three-file command and the new practice command resolve to the same services and named data volumes with the same `-p` value. Rebuild all three images from the same checkout. Recreating gateways requires new profiles. To move from hosted shells to private networks, create a **new** practice project, import your original trusted image and configure VM resources again. Do not reuse the old event volume. The old event retains its teams, scores and template.
 
 ### Local and venue settings
 
@@ -70,7 +78,7 @@ Changing a team code clears its registrations, pending invitations and browser s
 Stop the entire practice stack together. Keep the volumes if you need the scores and imported template.
 
 ```sh
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml down
+docker compose -p ctfa-practice -f compose.practice.yaml down
 ```
 
 The event database stores device public keys, registration and revocation times, invitation hashes and isolation settings. Gateway private keys live only in memory. Recreating a gateway changes its identity and invalidates previous profiles. After a gateway failure, recreate the complete practice stack and issue new invitations. Do not restart a single network component in isolation.

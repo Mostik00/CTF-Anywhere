@@ -26,6 +26,13 @@ type medium struct {
 	Source    *source
 	Resources guest.Resources
 	Limit     guest.Resources
+	FixedRAM  int
+}
+
+func (a *app) sizeMedium(m *medium) {
+	practice := a.networkEpoch != nil
+	m.Limit = guest.HostLimit(practice)
+	m.FixedRAM = guest.FixedRAM(practice)
 }
 
 func (a *app) medium() (*medium, error) {
@@ -37,7 +44,7 @@ func (a *app) medium() (*medium, error) {
 	if e != nil {
 		return nil, e
 	}
-	m.Limit = guest.HostLimit()
+	a.sizeMedium(&m)
 	var src source
 	e = a.db.QueryRow("SELECT kind,sha,cpu,ram FROM media_source WHERE id=1").Scan(&src.Kind, &src.SHA, &src.CPU, &src.RAM)
 	if errors.Is(e, sql.ErrNoRows) {
@@ -194,7 +201,7 @@ func (a *app) upload(w http.ResponseWriter, r *http.Request) {
 		fail(500, "Cannot read lab metadata")
 		return
 	}
-	m.Limit = guest.HostLimit()
+	a.sizeMedium(&m)
 	if err = a.db.QueryRow("SELECT cpu,ram FROM vm_resources WHERE id=1").Scan(&m.Resources.CPU, &m.Resources.RAM); err != nil {
 		fail(500, "Cannot read VM resources")
 		return

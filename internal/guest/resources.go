@@ -18,26 +18,47 @@ func (r Resources) Fits(limit Resources) bool {
 	return r.CPU >= 1 && r.CPU <= limit.CPU && r.RAM >= 256 && r.RAM <= limit.RAM && r.RAM%128 == 0
 }
 
-// HostLimit is a sizing guard, not a measurement of available RAM. Budget
-// 2 GiB for Linux, the portal and workspaces, plus 512 MiB per VM worker
-// for emulation, display and temporary writes.
-func HostLimit() Resources {
-	limit := Resources{CPU: min(2, runtime.NumCPU()), RAM: 2048}
+const workerOverhead = 512 // MiB per VM for emulation, display and writes
+
+// FixedRAM includes both workers' overhead but excludes guest RAM. Practice
+// reserves 1536 MiB for Linux, Docker, the portal, boards and both gateways.
+// Conversion and play never overlap. Keep the legacy allowance unchanged.
+func FixedRAM(practice bool) int {
+	platform := 2048
+	if practice {
+		platform = 1536
+	}
+	return platform + 2*workerOverhead
+}
+
+func hostLimit(practice bool, memoryMiB, cpus int) Resources {
+	if practice {
+		cpus /= 2 // two equal slots, even when only one team has joined
+	}
+	ram := max(0, memoryMiB-FixedRAM(practice)) / 2
+	return Resources{CPU: min(2, cpus), RAM: min(2048, ram/128*128)}
+}
+
+// HostLimit uses total Linux memory. It cannot predict free RAM under load.
+func HostLimit(practice bool) Resources {
 	if data, err := os.ReadFile("/proc/meminfo"); err == nil {
 		var kb int64
 		if _, err := fmt.Sscanf(string(data), "MemTotal: %d kB", &kb); err == nil {
-			limit.RAM = max(0, min(limit.RAM, (int(kb/1024)-2048)/2-512)) / 128 * 128
+			return hostLimit(practice, int(kb/1024), runtime.NumCPU())
 		}
 	}
-	return limit
+	if practice {
+		return Resources{}
+	}
+	return Resources{CPU: min(2, runtime.NumCPU()), RAM: 2048}
 }
 
 // WorkerLimit also accounts for stricter container settings on cgroup v2.
 func WorkerLimit() Resources {
-	limit := HostLimit()
+	limit := HostLimit(os.Getenv("CTF_NETWORK") == "1")
 	if data, err := os.ReadFile("/sys/fs/cgroup/memory.max"); err == nil {
 		if n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil {
-			limit.RAM = min(limit.RAM, int(n>>20)-512)
+			limit.RAM = max(0, min(limit.RAM, int(n>>20)-workerOverhead))
 		}
 	}
 	if data, err := os.ReadFile("/sys/fs/cgroup/cpu.max"); err == nil {

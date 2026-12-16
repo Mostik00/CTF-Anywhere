@@ -5,8 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CTF Anywhere</title>
 <link rel="stylesheet" href="/style.css">
-<link rel="stylesheet" href="/vendor/xterm.css">
-<script src="/vendor/xterm.js" defer></script>
 <script src="/sample.js" defer></script>
 <script src="/labs.js" defer></script>
 <script src="/network.js" defer></script>
@@ -23,7 +21,7 @@
 <label>Team code or organizer key<input name="Code" type="password" required autocomplete="current-password" placeholder="Paste your access code"></label>
 <button>Enter workspace →</button>
 <small>Players get a code from their organizer.</small>
-<details><summary>Hosting this event?</summary><p>Run this in the project directory to get your private key.</p><code>docker compose exec portal /ctf key</code></details>
+<details><summary>Hosting this event?</summary><p>Use the same project name and Compose files you used to start the portal. For the default puzzle event, run</p><code>docker compose exec -T portal /ctf key</code><p>For WireGuard practice, run</p><code>docker compose -p ctfa-practice -f compose.practice.yaml exec -T portal /ctf key</code></details>
 </form>
 </section>
 <section id="workspace" hidden>

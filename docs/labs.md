@@ -35,14 +35,14 @@ Use the lobby or a paused event with both VMs off. Pausing leaves guests running
 
 The supported range is 1–2 virtual CPUs and 256–2,048 MiB per guest in 128 MiB steps, subject to host limits. On Windows, check the memory available to Docker's Linux environment with `docker info`. The PC's total installed RAM can be higher.
 
-| RAM per guest | Linux memory required by the sizing check |
-| --- | --- |
-| 384 MiB (default) | 3.75 GiB |
-| 768 MiB | 4.5 GiB |
-| 1 GiB | 5 GiB |
-| 2 GiB | 7 GiB |
+| RAM per guest | WireGuard practice | Interactive demo |
+| --- | --- | --- |
+| 384 MiB (default) | 3.25 GiB | 3.75 GiB |
+| 768 MiB | 4 GiB | 4.5 GiB |
+| 1 GiB | 4.5 GiB | 5 GiB |
+| 2 GiB | 6.5 GiB | 7 GiB |
 
-The [sizing check](../internal/guest/resources.go) allows 2 GiB for the platform and 512 MiB of overhead for each of two workers, plus both guest allocations. Workers also check their cgroup v2 limits before launch. These thresholds use total Linux memory. Leave room for other applications and test the actual image before the event.
+These are **admission thresholds** for total Linux memory. The [sizing check](../internal/guest/resources.go) adds both guests and 512 MiB per worker to a platform allowance of 1.5 GiB for practice or 2 GiB for the interactive demo. Practice reserves two equal slots. Assigning one vCPU per guest requires two visible Linux CPUs and assigning two requires four. Workers also check their cgroup v2 limits before launch. Other applications, Docker and the host OS need headroom. Measure the actual workload before relying on these estimates.
 
 ## Player
 

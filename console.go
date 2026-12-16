@@ -111,7 +111,7 @@ func (a *app) console(w http.ResponseWriter, r *http.Request) {
 		name = "__Host-ctfa"
 	}
 	c, err := r.Cookie(name)
-	if !a.sameOrigin(r) || err != nil || a.consoles.root == "" {
+	if a.networkEpoch != nil || !a.sameOrigin(r) || err != nil || a.consoles.root == "" {
 		http.Error(w, "Console access denied", 403)
 		return
 	}

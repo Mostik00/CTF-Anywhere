@@ -85,6 +85,7 @@ const schema = `PRAGMA journal_mode=WAL;
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, phase TEXT, clock INTEGER);
 INSERT OR IGNORE INTO event VALUES(1,'lobby',0);
+CREATE TABLE IF NOT EXISTS deployment(id INTEGER PRIMARY KEY CHECK(id=1),mode TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS team(id INTEGER PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, code TEXT UNIQUE, flag TEXT);
 CREATE TABLE IF NOT EXISTS session(hash TEXT PRIMARY KEY, team INTEGER, expires INTEGER);
 CREATE TABLE IF NOT EXISTS challenge(id INTEGER PRIMARY KEY,title TEXT UNIQUE COLLATE NOCASE,category TEXT,body TEXT,points INTEGER,answer TEXT);
@@ -224,7 +225,11 @@ func main() {
 		if labs := os.Getenv("CTF_LABS"); labs != "" {
 			a.labs = strings.Split(labs, ",")
 		}
-		if os.Getenv("CTF_WORKERS") == "1" {
+		workers := os.Getenv("CTF_WORKERS") == "1"
+		if os.Getenv("CTF_NETWORK") == "1" && !workers {
+			log.Fatal("network practice requires VM workers")
+		}
+		if workers {
 			a.consoles.root = "/slots"
 			a.mediaDir = "/media"
 			if os.Getenv("CTF_NETWORK") == "1" {
@@ -242,12 +247,19 @@ func main() {
 					}
 				}
 				a.networkEpoch = make(map[int]uint64)
-				go a.maintainNetworks()
 			}
-			go a.maintainVMs()
+		}
+		if err = a.bindDeployment(); err != nil {
+			log.Fatal(err)
 		}
 		if err = a.seed(); err != nil {
 			log.Fatal(err)
+		}
+		if a.networkEpoch != nil {
+			go a.maintainNetworks()
+		}
+		if workers {
+			go a.maintainVMs()
 		}
 		h = a.handler()
 		log.Printf("CTF Anywhere on %s. Run the key command for organizer access.", addr)

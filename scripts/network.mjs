@@ -44,8 +44,8 @@ if(desktop) {
 }
 const docker = (...args) => execFileSync('docker', args, {env, encoding:'utf8',timeout:150000}).trim();
 const compose = (...args) => docker('compose','--progress','quiet','-p',project,
-  '-f','compose.yaml','-f','compose.labs.yaml','-f','compose.network.yaml',
-  ...(desktop?[]:['-f','scripts/network-fixture/compose.yaml']), ...args);
+  ...(desktop ? ['-f','compose.practice.yaml'] :
+    ['-f','compose.yaml','-f','compose.labs.yaml','-f','compose.network.yaml','-f','scripts/network-fixture/compose.yaml']), ...args);
 const clients = [];
 const admin = (team,...args) => compose('exec','-T',team+'-link','/network',...args);
 const local = (team,...args) => docker('exec',project+'-'+team,...args);
@@ -202,13 +202,17 @@ try {
   await host('login',{Code:compose('exec','-T','portal','/ctf','key')});
   await host('team',{Name:'Blue'});
   await host('team',{Name:'Green'});
-  const {Teams}=await host('state');
+  const {Teams,Mode,Workspace}=await host('state');
+  assert.equal(Mode,'practice');
+  assert.equal(Workspace,false);
   await blue('login',{Code:Teams.find(t=>t.ID===1).Code});
   await green('login',{Code:Teams.find(t=>t.ID===2).Code});
   const data=new FormData();
   data.append('challenge',JSON.stringify({Title:'Network test',Body:'HTTP fixture',Flag:'ok',Points:10}));
   data.append('image',new Blob([iso]),'fixture.iso');
-  await host('media',data);
+  const media=await host('media',data);
+  assert.equal(media.FixedRAM,2560);
+  await host('resources',{CPU:1,RAM:384});
   await sleep(1500);
   for(const team of ['blue','green']) {
     const link=compose('ps','-q',team+'-link');
@@ -223,6 +227,7 @@ try {
   }
   console.log('Two enrolled devices, isolated namespaces, no lab default routes.');
   await host('start',{Minutes:extended?270:20});
+  await assert.rejects(blue('ticket',{Name:'kali'}),/ticket failed 403/);
   assert.equal((await blue('state')).LabAddress, targets.blue);
   assert.equal((await green('state')).LabAddress, targets.green);
   await blue('boot');

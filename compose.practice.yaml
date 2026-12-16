@@ -1,0 +1,7 @@
+# Launch a separate WireGuard practice event with one -f argument.
+name: ctfa-practice
+include:
+  - path:
+      - compose.yaml
+      - compose.labs.yaml
+      - compose.network.yaml

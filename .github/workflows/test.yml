@@ -21,9 +21,10 @@ jobs:
       - run: go test -race ./...
       - run: node --check web/app.js
       - run: node --check web/labs.js && node --check web/sample.js && node --check scripts/labs.mjs
-      - run: docker compose -f compose.yaml -f compose.labs.yaml config --quiet
       - run: node --check scripts/network.mjs && node --check web/network.js
       - run: node --check scripts/check-kvm.mjs && node --check scripts/network-soak.mjs
-      - run: docker compose -f compose.yaml -f compose.labs.yaml -f compose.network.yaml config --quiet
+      - run: node --check scripts/export-practice.mjs
+      - name: Check deployment modes and practice isolation
+        run: node scripts/check-modes.mjs
       - run: docker compose build portal
       - run: node scripts/smoke.mjs

@@ -6,7 +6,7 @@ function allocation(r) {
 }
 
 function editResources() {
-  const {Limit, Resources, Source} = state.Media;
+  const {Limit, Resources, Source, FixedRAM} = state.Media;
   const options = (max, step, start, chosen) => {
     let html = '';
     for (let n=start; n<=max; n+=step) html += '<option' + (n===chosen?' selected':'') + '>' + n + '</option>';
@@ -19,7 +19,9 @@ function editResources() {
     '</select></label></div><output></output><button>Save resources</button></form>';
   const f = $('resources');
   f.onchange = () => {
-    f.querySelector('output').textContent = 'Two guests · ' + 2*f.elements.CPU.value + ' vCPUs · ' + 2*f.elements.RAM.value + ' MiB plus worker overhead';
+    const guests = 2*f.elements.RAM.value;
+    f.querySelector('output').textContent = 'Two guests · ' + 2*f.elements.CPU.value + ' vCPUs · ' +
+      guests + ' MiB guest RAM + ' + FixedRAM + ' MiB overhead. Budget ' + (guests + FixedRAM) + ' MiB in Docker’s Linux environment.';
   };
   f.onchange();
   $('modal').showModal();
@@ -28,12 +30,13 @@ function renderLabs(s, changed) {
   if (changed) disconnect();
   const admin = s.Me === 0;
   const slot = $('tools');
-  slot.hidden = !admin && s.Phase !== 'running';
+  slot.hidden = !['interactive','practice'].includes(s.Mode) || (!admin && s.Phase !== 'running');
   if (slot.hidden) return;
   const m = s.Media;
   const src = m?.Source;
   const info = m ? (src ? escapeText(src.Kind.toUpperCase()) + ' → ' : '') + escapeText(m.Kind.toUpperCase()) + ' · ' + (m.Bytes / 1048576).toFixed(2) + ' MiB' : 'No image loaded';
   if (admin) {
+    const fitsMinimum = m && m.Limit.RAM >= 256 && m.Limit.CPU >= 1;
     slot.innerHTML = '<div class="eyebrow">TEAM LABS</div><div class="strip">' +
       (s.Network ? '<b>WireGuard practice</b><small>Use a guest with DHCP and HTTP on port 80.' :
         '<b>Kali terminal</b><small>' + (s.Workspace ? 'Available to players during play' : 'Disabled')) +
@@ -41,8 +44,9 @@ function renderLabs(s, changed) {
       (s.Phase === 'lobby' && s.VMWorker ? '<button class="ghost" id="import">' + (m ? 'Replace image' : '+ Import VM / ISO') + '</button>' : '') +
       '</div>' + (src && (src.CPU || src.RAM) ? '<p>Appliance request · ' + allocation(src) + '</p>' : '') +
       (m ? '<div class="strip"><small class="assigned">Per team · ' + allocation(m.Resources) + '</small>' +
-        (s.VMWorker && ['lobby','paused'].includes(s.Phase) ? '<button class="ghost" id="editResources">VM resources</button>' : '') +
-        '</div>' + (m.Limit.RAM < 256 ? '<p>Insufficient Docker memory for two guest slots.</p>' :
+        (fitsMinimum && s.VMWorker && ['lobby','paused'].includes(s.Phase) ? '<button class="ghost" id="editResources">VM resources</button>' : '') +
+        '</div>' + (!fitsMinimum ? '<p>Insufficient CPU or memory for two guest slots. Check Docker’s Linux resources.</p>' :
+          m.Resources.RAM > m.Limit.RAM || m.Resources.CPU > m.Limit.CPU ? '<p>Saved allocation exceeds the host budget. Reduce VM resources or increase Docker’s allocation.</p>' :
           src && (src.RAM > m.Resources.RAM || src.CPU > m.Resources.CPU) ? '<p>This appliance requests more resources than assigned. Check the guest requirements before play.</p>' : '') : '') +
       (m ? '<details><summary>Image SHA-256</summary>' + (src ? '<small>' + (src.Kind === 'ovf' ? 'Companion disk' : 'Uploaded file') + '</small><code>' + escapeText(src.SHA) + '</code><small>Converted template</small>' : '') + '<code>' + escapeText(m.SHA) + '</code></details>' : '') +
       (!s.Network && (!s.Workspace || !s.VMWorker) ? '<p>For interactive labs, run both commands in the project folder.</p><code>docker compose -f compose.yaml -f compose.labs.yaml build</code><code>docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never</code>' : '');
@@ -51,7 +55,7 @@ function renderLabs(s, changed) {
   if (!s.Workspace && !m) { slot.hidden = true; return; }
   const powered = s.VMState === 'powered on';
   const live = powered || s.VMState === 'verifying';
-  slot.innerHTML = '<div class="eyebrow">TEAM WORKSPACE</div>' +
+  slot.innerHTML = '<div class="eyebrow">' + (s.Network ? 'TEAM VM' : 'TEAM WORKSPACE') + '</div>' +
     (s.Workspace ? '<div class="strip"><button data-console="kali">Open Kali terminal</button><small>3 shells per team · Shared temporary files</small></div><p>Run <kbd>lab</kbd> to play Lights out. Files disappear when the workspace restarts.</p>' : '') +
     (m ? '<div class="strip"><b>Private VM</b><small>' + info + ' · ' + allocation(m.Resources) + ' · ' + escapeText(s.VMState || 'offline') + '</small>' +
       (s.VMWorker ? (live ?
@@ -79,9 +83,23 @@ function disconnect() {
 }
 
 async function connect(kind) {
+  if (state.Mode !== 'interactive') return;
   disconnect();
   const current = generation;
   const graphical = kind === 'display';
+  if (!graphical && !window.Terminal) {
+    const style = document.createElement('link');
+    style.rel = 'stylesheet';
+    style.href = '/vendor/xterm.css';
+    document.head.append(style);
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = '/vendor/xterm.js';
+      script.onload = resolve;
+      script.onerror = () => reject(Error('Could not load the terminal. Reconnect to retry.'));
+      document.head.append(script);
+    });
+  }
   const RFB = graphical ? (await import('/vendor/novnc/core/rfb.js')).default : null;
   if (generation !== current) return;
   const key = await request('ticket', { Name:kind });

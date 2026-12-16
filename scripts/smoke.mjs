@@ -49,7 +49,9 @@ try {
   await host('login', { Code: compose('exec', '-T', 'portal', '/ctf', 'key') });
   await host('team', { Name: 'First' });
   await host('team', { Name: 'Second' });
-  const { Teams } = await host('state');
+  const { Teams, Mode, Workspace, VMWorker, Network } = await host('state');
+  assert.equal(Mode, 'puzzles');
+  assert.ok(!Workspace && !VMWorker && !Network);
   await first('login', { Code: Teams[0].Code });
   await second('login', { Code: Teams[1].Code });
   await host('start', { Minutes: 10 });

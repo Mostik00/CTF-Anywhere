@@ -13,11 +13,12 @@ go mod verify
 go vet ./...
 go test ./...
 node --check web/app.js
+node scripts/check-modes.mjs
 docker compose build portal
 node scripts/smoke.mjs
 ```
 
-Use Node 24 for the last checks. The smoke test creates a uniquely named temporary Docker project on a free loopback port, runs a two-team event, restarts the portal and removes its test containers and volume. It checks network membership and board separation. It does not certify isolation against hostile workloads.
+Use Node 24 for the last checks. The mode check renders all Compose profiles, verifies both practice launch paths match and checks for unexpected shell workers, mounts and port bindings. The smoke test creates a uniquely named temporary Docker project on a free loopback port, runs a two-team puzzle event, restarts the portal and removes its test containers and volume. See [practice tests](network.md#4-verify-the-prototype) for the actual WireGuard and VM checks.
 
 ## How it works
 
@@ -30,7 +31,7 @@ Use Node 24 for the last checks. The smoke test creates a uniquely named tempora
 
 1. Verify offline DNS and HTTPS on a real classroom LAN. Measure Windows and Linux host overhead.
 2. Add individual accounts, revocation, consistent backups, a restricted worker and preflight checks for storage and network enforcement.
-3. Extend the [interactive prototype](labs.md) with persistent quota-backed files, recovery, a monotonic event clock and isolation tests. Run the four-hour capacity test before advertising team counts.
+3. Complete the two-device offline rehearsal, four-hour workload and remaining network acceptance checks before retiring the [interactive prototype](labs.md).
 4. Add multi-service packages, dedicated Linux KVM and installer ISO preparation.
 
 ## Browser integration tests

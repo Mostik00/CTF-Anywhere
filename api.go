@@ -40,6 +40,7 @@ type view struct {
 	Teams      []team
 	Challenges []challenge
 	LabCap     int
+	Mode       string
 	Workspace  bool
 	VMWorker   bool
 	Media      *medium
@@ -76,7 +77,8 @@ func (a *app) snapshot(me int, phase string, left int64, session string) (view, 
 	if v.Network && me > 0 && me <= len(a.targets) && phase == "running" {
 		v.LabAddress = a.targets[me-1]
 	}
-	v.Workspace = a.socketExists(slot, "kali/shell")
+	v.Mode = a.mode()
+	v.Workspace = v.Mode == "interactive" && a.socketExists(slot, "kali/shell")
 	v.VMWorker = a.socketExists(slot, "vm/control")
 	if me == 0 || phase != "lobby" {
 		m, err := a.medium()
@@ -468,6 +470,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				if m != nil {
+					if !m.Resources.Fits(m.Limit) {
+						fail(409, "Saved VM resources exceed this host's two-team budget. Check VM resources before starting.")
+						return
+					}
 					for slot := 1; slot <= count; slot++ {
 						if status, err := a.vm(slot, "check", m); err != nil || status != "ready" {
 							fail(503, "Check the VM workers and guest resource limits before starting")

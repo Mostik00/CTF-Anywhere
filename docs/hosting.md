@@ -1,6 +1,6 @@
 # Hosting a private event
 
-This guide covers the **puzzle-only** deployment. Use [interactive labs](labs.md) locally with trusted players. Keep the same Compose files and project name throughout an event.
+This guide covers the **puzzle-only** deployment. For private team networks, see [WireGuard practice](network.md) and its [offline kit](offline.md). Use [interactive labs](labs.md) locally with trusted players. Keep the same mode and project name throughout an event. Choose a new project name when changing modes.
 
 Start with the [local quick start](../README.md). Use one Compose project per event. The portal and both puzzle containers share one small Go image. Only the portal gets the event data volume.
 

@@ -1,15 +1,16 @@
 # CTF Anywhere
 
-Host a **Capture the Flag tournament for one or two teams**. Players solve challenges in their browsers. Organizers manage team codes, set a timer and export results.
+Host a **Capture the Flag event for one or two teams**. Play puzzles in a browser or connect your own computer to a private team VM. Organizers manage team codes, set a timer and export results.
 
 [Quick start](#quick-start) · [Find the organizer key](#find-the-organizer-key) · [Run an event](#run-an-event) · [Stop and resume](#stop-and-resume) · [Troubleshooting](#troubleshooting)
 
 | Choose one mode | What players get | Healthy services |
 | --- | --- | --- |
-| **Interactive labs** | All puzzles, three Kali shells per team and a private copy of one VM with graphical and serial consoles | 10 |
 | **Puzzles only** | Three starter puzzles, custom challenges and a Lights out board per team | 3 |
+| **[WireGuard practice](docs/network.md)** | Puzzles and a separate VM per team. Up to three devices per team can reach HTTP on port 80 and ping the VM | 10 |
+| **[Interactive demo](docs/labs.md)** | Puzzles, three hosted Kali shells per team and a private VM with graphical and serial consoles | 10 |
 
-**Testing private team networks?** The separate [WireGuard practice prototype](docs/network.md) lets two teams use their own devices. Organizers issue one-time invitations and players download their own WireGuard profiles. Start a new project for it and leave your existing event unchanged.
+**Use a separate project for each event.** The portal remembers the event mode. When upgrading, keep the original project name and mode. Read the [migration notes](docs/network.md#upgrading-an-event) before changing your setup.
 
 > **Local prototype.** Use trusted players and images. The portal listens on this computer only by default. Interactive workers share the host kernel. For a private LAN or VPS, see the [puzzle-only hosting guide](docs/hosting.md#private-lan-or-private-vps).
 
@@ -17,9 +18,10 @@ Host a **Capture the Flag tournament for one or two teams**. Players solve chall
 
 - **Windows** — Start [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) in Linux container mode on an x86-64 PC.
 - **Linux** — Use Docker Engine with the [Compose plugin](https://docs.docker.com/compose/install/) on x86-64.
-- **Interactive labs** — The Docker engine needs `/dev/net/tun` and private TAP support. For the sample, budget **4 GiB of RAM for Docker's Linux environment** as a starting point. See [VM sizing](docs/labs.md#vm-resources) for larger guests.
+- **Both VM modes** — The Docker engine needs `/dev/net/tun` and private TAP support. Start with **4 GiB of RAM for Docker's Linux environment** for the sample. Check the [VM sizing estimates](docs/labs.md#vm-resources) before importing a larger guest.
+- **WireGuard practice** — Use at least two Linux CPUs, Compose 2.24.4 or newer and a compatible Linux engine. Check [network prerequisites and UDP ports](docs/network.md#1-prepare-the-host). Players need a WireGuard client.
 
-The first build needs internet access and can take several minutes. Docker supplies Go, Kali and QEMU. Play works offline with a JavaScript-enabled browser. The VM runs in software, so nested virtualization is unnecessary.
+The first build needs internet access. For a disconnected venue, prepare the [offline practice kit](docs/offline.md) or [transfer puzzles only](docs/hosting.md#offline-transfer). VMs use software emulation. Keep practice private and use trusted images and players.
 
 ## Quick start
 
@@ -47,23 +49,36 @@ The default project is `ctf-anywhere` on port `8080`. [Customize these settings]
 
 ### 2. Start one mode
 
-**Interactive labs**
-
-```sh
-docker compose -f compose.yaml -f compose.labs.yaml build
-docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never
-```
-
-**Puzzles only**
+**Puzzles only** — Start here for a browser-only event.
 
 ```sh
 docker compose build portal
 docker compose up -d --wait --pull never
 ```
 
+**WireGuard practice** — Use your own devices. These commands start a separate project on the same default portal port. [Check port settings first](docs/network.md#local-and-venue-settings).
+
+```sh
+docker compose -p ctfa-practice -f compose.practice.yaml build portal blue-vm blue-link
+docker compose -p ctfa-practice -f compose.practice.yaml up -d --no-build --pull never --wait
+```
+
+**Interactive demo** — Use the hosted terminal and browser consoles.
+
+```sh
+docker compose -f compose.yaml -f compose.labs.yaml build
+docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never
+```
+
 ## Find the organizer key
 
-For either mode, run this in the project folder after startup.
+For **WireGuard practice**, run this in the project folder after startup.
+
+```sh
+docker compose -p ctfa-practice -f compose.practice.yaml exec -T portal /ctf key
+```
+
+For **puzzles or the interactive demo** with the default project name, run
 
 ```sh
 docker compose exec -T portal /ctf key
@@ -93,6 +108,10 @@ docker exec ctf-anywhere-live-portal-1 /ctf key
 ```
 
 ## Run an event
+
+For **WireGuard practice**, follow the [organizer and player steps](docs/network.md#2-connect-a-device). Import a network-capable guest, issue each player a separate invitation and have them activate their profile. The serial demo ISO only works with the interactive consoles.
+
+For **puzzles and the interactive demo**, follow these steps.
 
 1. **Invite teams.** In the lobby, select **Add team**. Share each code from **Standings** privately with that team.
 2. **Set up challenges.** Use **New challenge** for text puzzles. The starter answers are public in the source. For a VM demo in interactive mode, choose **Import VM / ISO → Use sample live ISO → Add VM lab**.
@@ -128,6 +147,8 @@ COMPOSE_PROJECT_NAME=ctf-anywhere-live
 For a port change alone, set only `CTF_PORT`. **Keep the [project name](https://docs.docker.com/compose/how-tos/project-name/) unchanged** to retain access to your event and key. If you use `-p` instead of `.env`, include it after `docker compose` every time.
 
 ## Stop and resume
+
+For **WireGuard practice**, [stop the complete stack](docs/network.md#3-run-and-stop-practice). Recreating the gateways requires new device profiles. The following table covers the other modes.
 
 Have teams save their work, then select **Pause** to freeze the timer. **Stopping clears Kali files, board positions and VM changes.** The database, organizer key, scores and uploaded template survive in Docker volumes. `down -v` deletes those volumes.
 

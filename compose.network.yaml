@@ -42,12 +42,20 @@ x-ingress: &ingress
 services:
   blue:
     image: ctf-anywhere-network-portal:local
+    environment: !reset {}
+    volumes: !reset []
   green:
     image: ctf-anywhere-network-portal:local
+    environment: !reset {}
+    volumes: !reset []
   blue-vm:
     image: ctf-anywhere-network-vm:local
+    environment:
+      CTF_NETWORK: "1"
   green-vm:
     image: ctf-anywhere-network-vm:local
+    environment:
+      CTF_NETWORK: "1"
   converter:
     image: ctf-anywhere-network-vm:local
   portal:
@@ -66,12 +74,9 @@ services:
       - vm2:/slots/2/vm:ro
       - access1:/slots/1/network:ro
       - access2:/slots/2/network:ro
-  blue-kali:
-    profiles: [legacy-disabled]
-    network_mode: none
-  green-kali:
-    profiles: [legacy-disabled]
-    network_mode: none
+  # Remove the legacy workers even when all Compose profiles are enabled.
+  blue-kali: !reset null
+  green-kali: !reset null
   blue-link:
     <<: *private
     build: {context: ., dockerfile: Dockerfile.network}
@@ -100,5 +105,9 @@ networks:
   blue-transport: {}
   green-transport: {}
 volumes:
+  kali1: !reset null
+  kali2: !reset null
+  board1: !reset null
+  board2: !reset null
   access1: {}
   access2: {}
