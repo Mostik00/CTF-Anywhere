@@ -1,61 +1,148 @@
 # CTF Anywhere
 
-Host a private two-team **Capture the Flag** tournament. Give each team a browser-based Kali shell, a puzzle board and a disposable copy of a small virtual machine. Players need only a browser.
+Host a **Capture the Flag tournament for one or two teams**. Players solve challenges in their browsers. Organizers manage team codes, set a timer and export results.
 
-**Local prototype for trusted participants and trusted images.** One event per Docker project. Keep the interactive demo on your own computer.
+[Quick start](#quick-start) · [Find the organizer key](#find-the-organizer-key) · [Run an event](#run-an-event) · [Stop and resume](#stop-and-resume) · [Troubleshooting](#troubleshooting)
+
+| Choose one mode | What players get | Healthy services |
+| --- | --- | --- |
+| **Interactive labs** | All puzzles, three Kali shells per team and a private copy of one VM with graphical and serial consoles | 10 |
+| **Puzzles only** | Three starter puzzles, custom challenges and a Lights out board per team | 3 |
+
+> **Local prototype.** Use trusted players and images. The portal listens on this computer only by default. Interactive workers share the host kernel. For a private LAN or VPS, see the [puzzle-only hosting guide](docs/hosting.md#private-lan-or-private-vps).
+
+## Requirements
+
+- **Windows** — Start [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) in Linux container mode on an x86-64 PC.
+- **Linux** — Use Docker Engine with the [Compose plugin](https://docs.docker.com/compose/install/) on x86-64.
+- **Interactive labs** — The Docker engine needs `/dev/net/tun` and private TAP support. For the sample, budget **4 GiB of RAM for Docker's Linux environment** as a starting point. See [VM sizing](docs/labs.md#vm-resources) for larger guests.
+
+The first build needs internet access and can take several minutes. Docker supplies Go, Kali and QEMU. Play works offline with a JavaScript-enabled browser. The VM runs in software, so nested virtualization is unnecessary.
 
 ## Quick start
 
-Install [Docker with Compose](https://docs.docker.com/compose/install/) and use x86-64 Linux containers. Interactive labs require a Linux Docker engine with `/dev/net/tun` and private TAP support. The first build downloads dependencies and can take several minutes. After that, play works offline.
+Already have a running event? [Find its key](#find-the-organizer-key) before starting another project.
+
+### 1. Get the project
+
+With Git installed, run these commands in PowerShell or a Linux terminal.
 
 ```sh
 git clone https://github.com/Mostik00/CTF-Anywhere.git
 cd CTF-Anywhere
-docker compose -f compose.yaml -f compose.labs.yaml build
-docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never
-docker compose exec portal /ctf key
 ```
 
-1. Open [localhost:8080](http://localhost:8080) and sign in with the key from the last command. **Keep this key private.**
-2. Add one or two teams. Give each team only its own code. Choose **Import VM / ISO → Use sample live ISO → Add VM lab** to try a tiny included guest, or [bring your own image](docs/labs.md).
-3. Open a private browser window for a player. Sign in using a team code. Use a separate browser profile for the second team.
-4. In the organizer window, choose a duration and **Start event**. Players can now **Open Kali terminal**, type `lab tools` for the offline toolkit or `lab` for the team's Lights out board.
-5. As a player, click **Start VM** and open **Graphical console**. Click the guest display and press Enter at the prompt. Submit the two letters in *First contact*. **Serial console** also works with this sample.
-6. Pause, resume or export results from the organizer view. Ending the event closes submissions permanently.
+Without Git, [download the ZIP](https://github.com/Mostik00/CTF-Anywhere/archive/refs/heads/main.zip), extract it and open a terminal in the folder containing `compose.yaml`.
 
-**Lighter puzzle-only option** — Replace both long Compose commands with `docker compose build portal` and `docker compose up -d --wait --pull never`. This skips Kali and VM workers. See [Hosting options](docs/hosting.md) for a private LAN, a new event, offline transfer or a different port.
+Check that Docker is running and Compose is available.
 
-## What's included
+```sh
+docker info
+docker compose version
+```
 
-| Players | Organizers |
-| --- | --- |
-| Three starter puzzles and a shared Lights out board per team | Invite codes and custom text puzzles |
-| Team-specific Lights out flags and one score per solve | Server timer, pause, resume and end |
-| Three Kali sessions per team with shared temporary files | Rotate codes and revoke team sessions |
-| Graphical and serial VM consoles, plus a private Kali-to-VM link | One [VM challenge](docs/labs.md) from OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw disk |
-| Standings refreshed every four seconds | SQLite storage for teams, submissions that scored and standings |
+The default project is `ctf-anywhere` on port `8080`. [Customize these settings](#custom-port-and-project-name) before startup if needed.
 
-The starter answers are in the source. Use them for practice. Each team shares one login, so everyone with its code can play as that team.
+### 2. Start one mode
 
-**Connecting from Kali** — Start a guest that supports DHCP on an e1000 adapter. Once it boots, run `ping -c 3 $LAB_IP` in the browser terminal. Each team has its own copy at `10.0.2.15`. For a guest website, try `lab web /`. The sample ISO only exercises the consoles. See [guest networking](docs/labs.md#private-guest-network).
+**Interactive labs**
 
-**Bringing a VM?** Select a single-disk `.ova` on its own, or select the `.ovf` and its matching `.vmdk` or `.vdi` together. The offline converter prepares a QCOW2 template. Choose **VM resources** after import to adjust CPU and RAM for both teams. The default is 1 vCPU and 384 MiB per guest. [Check the image requirements](docs/labs.md#organizer) before uploading.
+```sh
+docker compose -f compose.yaml -f compose.labs.yaml build
+docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never
+```
+
+**Puzzles only**
+
+```sh
+docker compose build portal
+docker compose up -d --wait --pull never
+```
+
+## Find the organizer key
+
+For either mode, run this in the project folder after startup.
+
+```sh
+docker compose exec -T portal /ctf key
+```
+
+Open **[localhost:8080](http://localhost:8080)** and sign in with the key. **Keep it private.** Give players only their team code.
+
+### If the key command fails
+
+If you see `service "portal" is not running`, check the project name, status and published port.
+
+```sh
+docker compose ls -a
+docker ps --filter "label=com.docker.compose.service=portal" --format "table {{.Names}}\t{{.Ports}}"
+```
+
+If the project is stopped, [start it](#stop-and-resume) first. If it's running under a different name, use `-p`. For example, this command gets the key for `ctf-anywhere-live` on [localhost:8181](http://localhost:8181).
+
+```sh
+docker compose -p ctf-anywhere-live exec -T portal /ctf key
+```
+
+Or use the container name from `docker ps` in any directory.
+
+```sh
+docker exec ctf-anywhere-live-portal-1 /ctf key
+```
+
+## Run an event
+
+1. **Invite teams.** In the lobby, select **Add team**. Share each code from **Standings** privately with that team.
+2. **Set up challenges.** Use **New challenge** for text puzzles. The starter answers are public in the source. For a VM demo in interactive mode, choose **Import VM / ISO → Use sample live ISO → Add VM lab**.
+3. **Start play.** Set a duration and select **Start event**. To play on the same computer, sign in with a team code in a separate browser profile.
+4. **Try the sample.** Select **Start VM → Graphical console**. Click the display, press Enter and submit the two letters in **First contact**. The sample has no network or website.
+5. **Finish.** Use **Pause** for breaks and **Export results** to save standings. **End event** permanently closes submissions.
+
+### Bring your own VM
+
+Import one trusted, single-disk x86 BIOS guest in the lobby. The **4 GiB** upload limit covers all selected files together. [Check the requirements](docs/labs.md#organizer) for OVA, OVF with its disk, VMDK, VDI, QCOW2, RAW, IMG and live ISO.
+
+Each guest defaults to **1 vCPU and 384 MiB**. Use **VM resources** with both guests off to change this. Imported CPU and RAM settings are advisory.
+
+Start a guest with DHCP on its e1000 network adapter. Wait for boot, then select **Open Kali terminal**. Each team's private guest uses `10.0.2.15`.
+
+```sh
+lab tools
+ping -c 3 "$LAB_IP"
+lab web /
+```
+
+`lab web /` requires HTTP on guest port 80. See [guest networking](docs/labs.md#private-guest-network) and [Kali tools](docs/labs.md#offline-kali-tools).
+
+## Custom port and project name
+
+Save settings in `.env` beside `compose.yaml` so each terminal uses the same project. This example matches the named event above.
+
+```dotenv
+CTF_PORT=8181
+COMPOSE_PROJECT_NAME=ctf-anywhere-live
+```
+
+For a port change alone, set only `CTF_PORT`. **Keep the [project name](https://docs.docker.com/compose/how-tos/project-name/) unchanged** to retain access to your event and key. If you use `-p` instead of `.env`, include it after `docker compose` every time.
 
 ## Stop and resume
 
-```sh
-docker compose -f compose.yaml -f compose.labs.yaml stop
-docker compose -f compose.yaml -f compose.labs.yaml start
-```
+Have teams save their work, then select **Pause** to freeze the timer. **Stopping clears Kali files, board positions and VM changes.** The database, organizer key, scores and uploaded template survive in Docker volumes. `down -v` deletes those volumes.
 
-Pause before stopping to freeze the countdown. Scores and the uploaded template survive restarts. Puzzle boards, Kali files and VM changes are temporary. Retrieve the organizer key with `docker compose exec portal /ctf key`. Omit both `-f` arguments for puzzle-only events.
+| Mode | Stop now | Start again later |
+| --- | --- | --- |
+| Interactive labs | `docker compose -f compose.yaml -f compose.labs.yaml stop` | `docker compose -f compose.yaml -f compose.labs.yaml start` |
+| Puzzles only | `docker compose stop` | `docker compose start` |
 
-**Updating an existing installation?** After updating the code, repeat the quick start's `build` and `up` commands with the same Compose project name and port. This creates the converter and replaces outdated containers while reusing the event volumes. The `start` command alone reuses the old containers.
+Select **Resume** when ready. After updating the source or changing ports, repeat [build and up](#2-start-one-mode) with the same project name and mode. `start` reuses the old containers.
 
-## What this prototype isolates
+## Troubleshooting
 
-The portal routes each team to a separate built-in puzzle process on a private Docker network. Only the portal publishes a port. The application has no Docker socket. These are trusted puzzles built into the project.
+| Symptom | What to check |
+| --- | --- |
+| Portal or key unavailable | [Check the project name and port](#if-the-key-command-fails). Start the project if stopped. |
+| Missing Kali or VM controls | Players need interactive mode and a running event. VM controls require an imported image. |
+| Link setup fails | Check `docker compose -f compose.yaml -f compose.labs.yaml logs --tail 30 blue-link green-link`. Use puzzles only if TAP is unavailable. |
+| Blank serial screen or ping timeout | Open **Graphical console**. A powered-on guest may still be booting. Some guests lack serial output or ignore ping. |
 
-Each team’s Kali and QEMU workers share a private network namespace with no external interface. A setup service creates the team’s virtual link. The portal uses separate Unix sockets for control and consoles. These are shared-kernel containers. Full sandbox enforcement, durable workspaces, production KVM and public hosting remain unverified. [Lab limits and safety](docs/labs.md)
-
-[Hosting guide](docs/hosting.md) · [Development and roadmap](docs/development.md) · [Report a bug](https://github.com/Mostik00/CTF-Anywhere/issues)
+[Hosting and offline transfer](docs/hosting.md) · [Interactive lab guide](docs/labs.md) · [Development and tests](docs/development.md) · [Report a bug](https://github.com/Mostik00/CTF-Anywhere/issues)

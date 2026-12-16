@@ -33,7 +33,16 @@ After importing an image, choose **VM resources**, select the vCPU count and RAM
 
 Use the lobby or a paused event with both VMs off. Pausing leaves guests running. If necessary, have both teams save their work and power off before pausing. Powering off discards guest changes. The organizer cannot resize a running VM.
 
-The supported range is 1–2 virtual CPUs and 256–2,048 MiB per guest in 128 MiB steps, subject to host limits. The memory estimate reserves 2 GiB of Linux memory for the platform, then splits the rest across two workers and reserves 512 MiB per worker for overhead. Workers also check their cgroup v2 limits before launch. This estimate uses installed memory and does not account for other applications. Start small and test the actual image before the event.
+The supported range is 1–2 virtual CPUs and 256–2,048 MiB per guest in 128 MiB steps, subject to host limits. On Windows, check the memory available to Docker's Linux environment with `docker info`. The PC's total installed RAM can be higher.
+
+| RAM per guest | Linux memory required by the sizing check |
+| --- | --- |
+| 384 MiB (default) | 3.75 GiB |
+| 768 MiB | 4.5 GiB |
+| 1 GiB | 5 GiB |
+| 2 GiB | 7 GiB |
+
+The [sizing check](../internal/guest/resources.go) allows 2 GiB for the platform and 512 MiB of overhead for each of two workers, plus both guest allocations. Workers also check their cgroup v2 limits before launch. These thresholds use total Linux memory. Leave room for other applications and test the actual image before the event.
 
 ## Player
 
