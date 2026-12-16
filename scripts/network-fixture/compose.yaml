@@ -1,0 +1,11 @@
+# No external transport, published VPN ports or internet in the test.
+services:
+  blue-ingress:
+    ports: !reset []
+  green-ingress:
+    ports: !reset []
+networks:
+  blue-transport:
+    internal: true
+  green-transport:
+    internal: true

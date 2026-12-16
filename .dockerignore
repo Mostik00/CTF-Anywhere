@@ -7,6 +7,10 @@
 !cmd
 !cmd/worker
 !cmd/worker/*.go
+!cmd/network
+!cmd/network/*.go
 !internal
 !internal/guest
 !internal/guest/*.go
+!internal/labnet
+!internal/labnet/*.go

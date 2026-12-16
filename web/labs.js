@@ -34,8 +34,9 @@ function renderLabs(s, changed) {
   const src = m?.Source;
   const info = m ? (src ? escapeText(src.Kind.toUpperCase()) + ' → ' : '') + escapeText(m.Kind.toUpperCase()) + ' · ' + (m.Bytes / 1048576).toFixed(2) + ' MiB' : 'No image loaded';
   if (admin) {
-    slot.innerHTML = '<div class="eyebrow">TEAM LABS</div><div class="strip"><b>Kali terminal</b><small>' +
-      (s.Workspace ? 'Available to players during play' : 'Disabled') +
+    slot.innerHTML = '<div class="eyebrow">TEAM LABS</div><div class="strip">' +
+      (s.Network ? '<b>WireGuard practice</b><small>Register devices from the host. Use a guest with DHCP and HTTP on port 80.' :
+        '<b>Kali terminal</b><small>' + (s.Workspace ? 'Available to players during play' : 'Disabled')) +
       '</small></div><div class="strip"><b>VM or live ISO</b><small>' + info + '</small>' +
       (s.Phase === 'lobby' && s.VMWorker ? '<button class="ghost" id="import">' + (m ? 'Replace image' : '+ Import VM / ISO') + '</button>' : '') +
       '</div>' + (src && (src.CPU || src.RAM) ? '<p>Appliance request · ' + allocation(src) + '</p>' : '') +
@@ -44,7 +45,7 @@ function renderLabs(s, changed) {
         '</div>' + (m.Limit.RAM < 256 ? '<p>Insufficient Docker memory for two guest slots.</p>' :
           src && (src.RAM > m.Resources.RAM || src.CPU > m.Resources.CPU) ? '<p>This appliance requests more resources than assigned. Check the guest requirements before play.</p>' : '') : '') +
       (m ? '<details><summary>Image SHA-256</summary>' + (src ? '<small>' + (src.Kind === 'ovf' ? 'Companion disk' : 'Uploaded file') + '</small><code>' + escapeText(src.SHA) + '</code><small>Converted template</small>' : '') + '<code>' + escapeText(m.SHA) + '</code></details>' : '') +
-      (!s.Workspace || !s.VMWorker ? '<p>For interactive labs, run both commands in the project folder.</p><code>docker compose -f compose.yaml -f compose.labs.yaml build</code><code>docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never</code>' : '');
+      (!s.Network && (!s.Workspace || !s.VMWorker) ? '<p>For interactive labs, run both commands in the project folder.</p><code>docker compose -f compose.yaml -f compose.labs.yaml build</code><code>docker compose -f compose.yaml -f compose.labs.yaml up -d --wait --pull never</code>' : '');
     return;
   }
   if (!s.Workspace && !m) { slot.hidden = true; return; }
@@ -54,10 +55,11 @@ function renderLabs(s, changed) {
     (s.Workspace ? '<div class="strip"><button data-console="kali">Open Kali terminal</button><small>3 shells per team · Shared temporary files</small></div><p>Run <kbd>lab</kbd> to play Lights out. Files disappear when the workspace restarts.</p>' : '') +
     (m ? '<div class="strip"><b>Private VM</b><small>' + info + ' · ' + allocation(m.Resources) + ' · ' + escapeText(s.VMState || 'offline') + '</small>' +
       (s.VMWorker ? (live ?
-        (powered ? '<button data-console="display">Graphical console</button><button class="ghost" data-console="serial">Serial console</button>' : '') +
+        (powered && !s.Network ? '<button data-console="display">Graphical console</button><button class="ghost" data-console="serial">Serial console</button>' : '') +
         '<button class="ghost" data-action="reset">Reset VM</button><button class="ghost" data-action="shutdown">Power off</button>' :
         '<button data-action="boot">Start VM</button>') : '') +
       '</div><p>' + (s.VMState === 'failed' ? 'Boot failed. Ask the organizer to check the image and VM worker logs.' :
+       s.Network ? 'Activate your registered WireGuard profile and start the VM. Allow time for the guest to boot. Your team address is <b>' + escapeText(s.LabAddress) + '</b> (HTTP and ping).' :
        'Your private VM uses <b>10.0.2.15</b> with DHCP. After it boots, try <kbd>ping -c 3 $LAB_IP</kbd> or <kbd>lab web /</kbd> in Kali. The sample ISO has no network.') + '</p>' : '');
 }
 

@@ -1,0 +1,94 @@
+# Opt-in overlay for a NEW practice project only. See docs/network.md.
+name: ctf-anywhere-network
+x-private: &private
+  image: ctf-anywhere-network:local
+  restart: "no"
+  mem_limit: 64m
+  cpus: 0.3
+  tmpfs: ["/run:size=1m,mode=0700,nosuid,nodev,noexec"]
+  sysctls:
+    net.ipv4.ip_forward: "1"
+    net.ipv6.conf.all.disable_ipv6: "1"
+  healthcheck:
+    test: ["CMD", "/network", "status"]
+    interval: 3s
+    timeout: 3s
+    retries: 20
+
+x-ingress: &ingress
+  image: ctf-anywhere-network:local
+  command: ["ingress"]
+  read_only: true
+  cap_drop: [ALL]
+  cap_add: [NET_ADMIN]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 24
+  mem_limit: 32m
+  cpus: 0.1
+  tmpfs: ["/run:size=1m,mode=0700,nosuid,nodev,noexec"]
+  healthcheck:
+    test: ["CMD", "test", "-f", "/run/ready"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+
+services:
+  blue:
+    image: ctf-anywhere-network-portal:local
+  green:
+    image: ctf-anywhere-network-portal:local
+  blue-vm:
+    image: ctf-anywhere-network-vm:local
+  green-vm:
+    image: ctf-anywhere-network-vm:local
+  converter:
+    image: ctf-anywhere-network-vm:local
+  portal:
+    image: ctf-anywhere-network-portal:local
+    environment:
+      CTF_NETWORK: "1"
+      CTF_NET_POOL: ${CTF_NET_POOL:-10.203.0.0/16}
+    volumes: !override
+      - event:/data
+      - media:/media
+      - convert-link:/convert:ro
+      - vm1:/slots/1/vm:ro
+      - vm2:/slots/2/vm:ro
+      - access1:/slots/1/network:ro
+      - access2:/slots/2/network:ro
+  blue-kali:
+    profiles: [legacy-disabled]
+    network_mode: none
+  green-kali:
+    profiles: [legacy-disabled]
+    network_mode: none
+  blue-link:
+    <<: *private
+    build: {context: ., dockerfile: Dockerfile.network}
+    entrypoint: ["/network", "link", "blue", "${CTF_NET_POOL:-10.203.0.0/16}"]
+    volumes: [access1:/access]
+  green-link:
+    <<: *private
+    entrypoint: ["/network", "link", "green", "${CTF_NET_POOL:-10.203.0.0/16}"]
+    volumes: [access2:/access]
+  blue-ingress:
+    <<: *ingress
+    pid: service:blue-link
+    depends_on:
+      blue-link: {condition: service_started}
+    ports: ["${CTF_NET_BIND:-127.0.0.1}:${CTF_BLUE_PORT:-51821}:51820/udp"]
+    networks: [blue-transport]
+  green-ingress:
+    <<: *ingress
+    pid: service:green-link
+    depends_on:
+      green-link: {condition: service_started}
+    ports: ["${CTF_NET_BIND:-127.0.0.1}:${CTF_GREEN_PORT:-51822}:51820/udp"]
+    networks: [green-transport]
+
+networks:
+  blue-transport: {}
+  green-transport: {}
+volumes:
+  access1: {}
+  access2: {}

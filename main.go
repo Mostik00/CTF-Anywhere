@@ -19,21 +19,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Mostik00/CTF-Anywhere/internal/labnet"
 )
 
 //go:embed web/*
 var assets embed.FS
 
 type app struct {
-	db          *sql.DB
-	key, origin string
-	labs        []string
-	now         func() int64
-	mu          sync.Mutex
-	limits      map[string]bucket
-	consoles    consolePool
-	mediaDir    string
-	uploading   bool
+	db           *sql.DB
+	key, origin  string
+	labs         []string
+	now          func() int64
+	mu           sync.Mutex
+	limits       map[string]bucket
+	consoles     consolePool
+	mediaDir     string
+	uploading    bool
+	networkEpoch map[int]uint64 // non-nil only in the network prototype
+	targets      [2]string
 }
 
 func token(n int) string {
@@ -216,6 +220,20 @@ func main() {
 		if os.Getenv("CTF_WORKERS") == "1" {
 			a.consoles.root = "/slots"
 			a.mediaDir = "/media"
+			if os.Getenv("CTF_NETWORK") == "1" {
+				if len(a.labs) != len(a.targets) {
+					log.Fatal("network mode requires two lab slots")
+				}
+				for i, team := range []string{"blue", "green"} {
+					cfg, e := labnet.ForTeam(os.Getenv("CTF_NET_POOL"), team)
+					if e != nil {
+						log.Fatal(e)
+					}
+					a.targets[i] = cfg.Target
+				}
+				a.networkEpoch = make(map[int]uint64)
+				go a.maintainNetworks()
+			}
 			go a.maintainVMs()
 		}
 		if err = a.seed(); err != nil {

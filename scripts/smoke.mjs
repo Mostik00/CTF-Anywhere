@@ -18,7 +18,8 @@ function client() {
   let cookie = '';
   return async (action, body = {}, expected = 200) => {
     const res = await fetch(origin + '/api/' + action, {
-      method: 'POST', headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
+      // Synchronous Docker restarts can leave a stale connection in Node's pool.
+      method: 'POST', headers: { Origin: origin, Cookie: cookie, Connection: 'close', 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     });
     const data = await res.text();
@@ -40,7 +41,9 @@ try {
     assert.equal(Object.keys(info.HostConfig.PortBindings ?? {}).length, 0);
   }
   for (const path of ['/', '/style.css', '/app.js']) {
-    assert.equal((await fetch(origin + path)).status, 200);
+    const res = await fetch(origin + path, {headers: {Connection: 'close'}});
+    assert.equal(res.status, 200);
+    await res.arrayBuffer();
   }
   const host = client(), first = client(), second = client();
   await host('login', { Code: compose('exec', '-T', 'portal', '/ctf', 'key') });

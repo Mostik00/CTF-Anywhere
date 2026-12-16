@@ -43,6 +43,8 @@ type view struct {
 	VMWorker   bool
 	Media      *medium
 	VMState    string
+	Network    bool
+	LabAddress string
 }
 
 func (a *app) event() (string, int64, error) {
@@ -61,6 +63,10 @@ func (a *app) event() (string, int64, error) {
 func (a *app) snapshot(me int, phase string, left int64) (view, error) {
 	v := view{Me: me, Phase: phase, Left: left, Teams: []team{}, Challenges: []challenge{}, LabCap: len(a.labs)}
 	slot := max(1, me)
+	v.Network = a.networkEpoch != nil
+	if v.Network && me > 0 && me <= len(a.targets) && phase == "running" {
+		v.LabAddress = a.targets[me-1]
+	}
 	v.Workspace = a.socketExists(slot, "kali/shell")
 	v.VMWorker = a.socketExists(slot, "vm/control")
 	if me == 0 || phase != "lobby" {
@@ -209,6 +215,10 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "ticket":
+		if a.networkEpoch != nil {
+			fail(403, "Browser consoles are disabled during network practice")
+			return
+		}
 		if me <= 0 || me > len(a.labs) || phase != "running" {
 			fail(403, "Join a team during play to use the console")
 			return
@@ -244,6 +254,9 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		if a.limited("vm"+c.Value, 8) {
 			fail(429, "Wait a minute before changing the VM again")
 			return
+		}
+		if a.networkEpoch != nil && action != "boot" {
+			a.networkEpoch[me]++
 		}
 		if _, err := a.vm(me, action, m); err != nil {
 			fail(503, "VM worker unavailable. Check the lab and try again.")
@@ -458,6 +471,11 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 			}
 			if phase != "running" {
 				a.consoles.revoke()
+				if a.networkEpoch != nil {
+					for i := range a.labs {
+						a.networkEpoch[i+1]++
+					}
+				}
 			}
 		default:
 			fail(404, "Unknown action")
