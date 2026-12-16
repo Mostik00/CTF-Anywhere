@@ -16,15 +16,16 @@ func TestNetworkMode(t *testing.T) {
 	admin.call("login", input{Code: a.key}, 200)
 	admin.call("team", input{Name: "First"}, 200)
 	p.call("login", input{Code: admin.view().Teams[0].Code}, 200)
-	owner, _, open := a.networkState(1)
-	if len(owner) != 64 || open != 0 || p.view().LabAddress != "" {
+	lease, _ := a.networkState(1)
+	owner, open := lease.Owner, lease.Open
+	if len(owner) != 64 || open || p.view().LabAddress != "" {
 		t.Fatal("invalid lobby state")
 	}
-	if owner, _, _ := a.networkState(2); owner != "-" {
+	if l, _ := a.networkState(2); l.Owner != "-" {
 		t.Fatal("assigned unoccupied slot")
 	}
 	admin.call("start", input{Minutes: 5}, 200)
-	if _, _, open := a.networkState(1); open != 0 {
+	if l, _ := a.networkState(1); l.Open {
 		t.Fatal("lease without VM")
 	}
 	if v := p.view(); !v.Network || v.LabAddress != a.targets[0] || v.Workspace {
@@ -34,15 +35,15 @@ func TestNetworkMode(t *testing.T) {
 		p.call("ticket", input{Name: kind}, 403)
 	}
 	admin.call("pause", input{}, 200)
-	if _, epoch, open := a.networkState(1); epoch == 0 || open != 0 {
+	if l, _ := a.networkState(1); l.Epoch == 0 || l.Open {
 		t.Fatal("pause failed to invalidate flows")
 	}
 	admin.call("rotate", input{ID: 1}, 200)
-	if next, _, _ := a.networkState(1); next == owner {
+	if l, _ := a.networkState(1); l.Owner == owner {
 		t.Fatal("rotation did not change owner")
 	}
 	admin.call("end", input{}, 200)
-	if owner, _, open := a.networkState(1); owner != "-" || open != 0 {
+	if l, _ := a.networkState(1); l.Owner != "-" || l.Open {
 		t.Fatal("team authorization after end")
 	}
 }

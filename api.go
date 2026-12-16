@@ -21,6 +21,7 @@ type input struct {
 	Code, Name, Title, Body, Flag string
 	Minutes, Points, ID, Cell     int
 	CPU, RAM                      int
+	PublicKey                     string
 }
 type team struct {
 	ID, Rank     int
@@ -45,6 +46,7 @@ type view struct {
 	VMState    string
 	Network    bool
 	LabAddress string
+	Networks   []networkView
 }
 
 func (a *app) event() (string, int64, error) {
@@ -60,10 +62,17 @@ func (a *app) event() (string, int64, error) {
 	return phase, clock, err
 }
 
-func (a *app) snapshot(me int, phase string, left int64) (view, error) {
+func (a *app) snapshot(me int, phase string, left int64, session string) (view, error) {
 	v := view{Me: me, Phase: phase, Left: left, Teams: []team{}, Challenges: []challenge{}, LabCap: len(a.labs)}
 	slot := max(1, me)
 	v.Network = a.networkEpoch != nil
+	if v.Network && phase != "ended" {
+		var err error
+		v.Networks, err = a.networkViews(me, session)
+		if err != nil {
+			return v, err
+		}
+	}
 	if v.Network && me > 0 && me <= len(a.targets) && phase == "running" {
 		v.LabAddress = a.targets[me-1]
 	}
@@ -214,6 +223,17 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch action {
+	case "invite", "cancelInvites", "enroll", "revoke", "isolate", "restore":
+		out, status, err := a.networkAction(action, me, digest(c.Value), phase, in)
+		if internal(err) {
+			return
+		}
+		if status != 200 {
+			fail(status, out.(string))
+			return
+		}
+		reply(out)
+		return
 	case "ticket":
 		if a.networkEpoch != nil {
 			fail(403, "Browser consoles are disabled during network practice")
@@ -269,7 +289,7 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 		cookie.MaxAge = -1
 		http.SetCookie(w, &cookie)
 	case "state":
-		v, err := a.snapshot(me, phase, left)
+		v, err := a.snapshot(me, phase, left, digest(c.Value))
 		if !internal(err) {
 			reply(v)
 		}
@@ -379,6 +399,9 @@ func (a *app) api(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if _, err = tx.Exec("DELETE FROM session WHERE team=?", in.ID); internal(err) {
+				return
+			}
+			if internal(clearNetwork(tx, in.ID, a.now())) {
 				return
 			}
 			if internal(tx.Commit()) {

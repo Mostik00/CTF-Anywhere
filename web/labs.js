@@ -35,7 +35,7 @@ function renderLabs(s, changed) {
   const info = m ? (src ? escapeText(src.Kind.toUpperCase()) + ' → ' : '') + escapeText(m.Kind.toUpperCase()) + ' · ' + (m.Bytes / 1048576).toFixed(2) + ' MiB' : 'No image loaded';
   if (admin) {
     slot.innerHTML = '<div class="eyebrow">TEAM LABS</div><div class="strip">' +
-      (s.Network ? '<b>WireGuard practice</b><small>Register devices from the host. Use a guest with DHCP and HTTP on port 80.' :
+      (s.Network ? '<b>WireGuard practice</b><small>Use a guest with DHCP and HTTP on port 80.' :
         '<b>Kali terminal</b><small>' + (s.Workspace ? 'Available to players during play' : 'Disabled')) +
       '</small></div><div class="strip"><b>VM or live ISO</b><small>' + info + '</small>' +
       (s.Phase === 'lobby' && s.VMWorker ? '<button class="ghost" id="import">' + (m ? 'Replace image' : '+ Import VM / ISO') + '</button>' : '') +
@@ -156,6 +156,10 @@ function importLab() {
     '<label>Challenge title<input name="Title" maxlength="100" required></label><label>Player instructions<textarea name="Body" maxlength="4000" required></textarea></label>' +
     '<label>Answer in the guest<input name="Flag" maxlength="256" autocomplete="off" required></label><label>Points<input name="Points" type="number" value="300" min="1" max="10000" required></label>' +
     '<button>' + (state.Media ? 'Replace current VM lab' : 'Add VM lab') + '</button><progress hidden max="100"></progress><small role="status"></small></form>';
+  if (state.Network) {
+    $('sample').hidden = true;
+    $('content').querySelector('p').textContent = 'Use a trusted x86 BIOS guest with e1000 DHCP and a web service on port 80. Browser consoles are disabled in network practice.';
+  }
   $('sample').onclick = () => {
     const files = new DataTransfer();
     files.items.add(new File([sampleISO()], 'serial-demo.iso', {type:'application/octet-stream'}));

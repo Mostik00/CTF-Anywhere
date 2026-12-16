@@ -42,8 +42,9 @@ async function refresh() {
   const lobby = s.Phase === 'lobby';
   const running = s.Phase === 'running';
   const changed = s.Phase !== state?.Phase;
-  if (changed && $('modal').open) $('modal').close();
+  if (changed && $('modal').open && (s.Phase === 'ended' || !$('profileSettings'))) $('modal').close();
   state = s;
+  renderNetwork(s);
   renderLabs(s, changed);
   deadline = Date.now() + s.Left * 1000;
   tick();
@@ -109,6 +110,7 @@ async function run(task) {
 document.addEventListener('submit', event => {
   event.preventDefault();
   const f = event.target;
+  if (f.id === 'enroll') return run(() => enrollDevice(f));
   if (f.id === 'importLab') return uploadLab(f);
   run(async () => {
     const values = Object.fromEntries(new FormData(f));
@@ -125,6 +127,7 @@ document.addEventListener('submit', event => {
 document.addEventListener('click', event => {
   const btn = event.target.closest('button');
   if (!btn) return;
+  if (btn.dataset.network) return run(() => networkControl(btn));
   if (btn.id === 'close') return $('modal').close();
   if (btn.id === 'custom') return custom();
   if (btn.id === 'import') return importLab();
@@ -147,7 +150,7 @@ document.addEventListener('click', event => {
   if (btn.dataset.console) return run(() => connect(btn.dataset.console));
   const {action, id, cell} = btn.dataset;
   if (action) run(async () => {
-    if (['reset','shutdown'].includes(action) && !confirm('Discard all changes to your team’s VM? Kali files stay in place.')) return;
+    if (['reset','shutdown'].includes(action) && !confirm('Discard all changes to your team’s VM?' + (state.Network ? '' : ' Kali files stay in place.'))) return;
     if (action === 'end' && !confirm('End the event permanently?')) return;
     await request(action);
     if (action === 'logout') location.reload();

@@ -5,14 +5,14 @@ package main
 import (
 	"bufio"
 	"context"
-	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net"
 	"os"
 	"os/exec"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -63,33 +63,27 @@ func listen(path string, events chan<- net.Conn) {
 func (g *gateway) handle(c net.Conn) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(time.Second))
-	line, err := bufio.NewReader(io.LimitReader(c, 256)).ReadString('\n')
+	line, err := bufio.NewReader(io.LimitReader(c, 1024)).ReadString('\n')
 	if err != nil {
 		return
 	}
-	args := strings.Fields(line)
 	if c.LocalAddr().String() == admin {
-		fmt.Fprintln(c, g.admin(args))
+		if line == "status\n" {
+			fmt.Fprintln(c, g.summary())
+		} else {
+			fmt.Fprintln(c, "error: manage devices in the portal")
+		}
 		return
 	}
-	// No key registration or network configuration via the portal socket.
-	if len(args) != 4 {
+	var l labnet.Lease
+	d := json.NewDecoder(strings.NewReader(line))
+	d.DisallowUnknownFields()
+	if d.Decode(&l) != nil {
 		return
 	}
-	owner, err := hex.DecodeString(args[0])
-	if args[0] != "-" && (err != nil || len(owner) != 32) {
-		return
+	if status, ok := g.apply(l, time.Now()); ok {
+		json.NewEncoder(c).Encode(status)
 	}
-	if _, err := strconv.ParseUint(args[1], 10, 64); err != nil {
-		return
-	}
-	sent, err := strconv.ParseInt(args[3], 10, 64)
-	now := time.Now()
-	age := now.Sub(time.UnixMilli(sent))
-	if err != nil || age < 0 || age > time.Second || (args[2] != "0" && args[2] != "1") {
-		return
-	}
-	g.heartbeat(args[0], args[1], args[2] == "1", now)
 }
 
 func link(team, pool string) {

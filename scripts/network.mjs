@@ -1,5 +1,6 @@
 // Two actual WireGuard clients and two QEMU guests. No live event volumes,
 // external VPN listeners, host network configuration or player keys required.
+import {createSocket} from 'node:dgram';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -13,10 +14,26 @@ const port = String(server.address().port);
 await new Promise(r => server.close(r));
 const origin = 'http://127.0.0.1:' + port;
 const env = {...process.env, CTF_PORT:port, CTF_ORIGIN:'', CTF_NET_POOL:'10.203.0.0/16', COMPOSE_PROFILES:''};
+// Optional Docker Desktop check via host forwarding, bound to loopback only.
+const desktop=process.argv.includes('--desktop');
+env.CTF_NET_BIND='127.0.0.1';
+env.CTF_BLUE_PORT='51821';
+env.CTF_GREEN_PORT='51822';
+if(desktop) {
+  const sockets=[];
+  try {
+    for(const key of ['CTF_BLUE_PORT','CTF_GREEN_PORT']){
+      const socket=createSocket('udp4');
+      await new Promise((resolve,reject)=>socket.once('error',reject).bind(0,'127.0.0.1',resolve));
+      sockets.push(socket);
+      env[key]=String(socket.address().port);
+    }
+  } finally { for(const socket of sockets) socket.close(); }
+}
 const docker = (...args) => execFileSync('docker', args, {env, encoding:'utf8',timeout:150000}).trim();
 const compose = (...args) => docker('compose','--progress','quiet','-p',project,
   '-f','compose.yaml','-f','compose.labs.yaml','-f','compose.network.yaml',
-  '-f','scripts/network-fixture/compose.yaml', ...args);
+  ...(desktop?[]:['-f','scripts/network-fixture/compose.yaml']), ...args);
 const clients = [];
 const admin = (team,...args) => compose('exec','-T',team+'-link','/network',...args);
 const local = (team,...args) => docker('exec',project+'-'+team,...args);
@@ -38,19 +55,23 @@ function session() {
   };
 }
 
-function enroll(team) {
+async function enroll(team,host,player) {
   const id=docker('run','-d','--pull','never','--name',project+'-'+team,
-    '--network',project+'_'+team+'-transport','--read-only','--tmpfs','/tmp:size=1m',
+    '--network',desktop?'bridge':project+'_'+team+'-transport','--read-only','--tmpfs','/tmp:size=1m',
     '--cap-drop','ALL','--cap-add','NET_ADMIN','--cap-add','NET_RAW',
     '--entrypoint','sleep','ctf-anywhere-network:local','600');
   clients.push(id);
   const pub=shell(team,'ip link add wg0 type wireguard; wg genkey | wg set wg0 private-key /dev/stdin; wg show wg0 public-key');
-  const profile=admin(team,'register','1',pub);
-  const [,addr,key,target]=profile.match(/^Address = ([\d.]+\/32)\n\[Peer\]\nPublicKey = ([\w+/=]+)\nAllowedIPs = ([\d.]+)\/32$/);
+  const Code=await host('invite',{ID:team==='blue'?1:2});
+  const {Address,Target:target,Server:key,Endpoint}=await player('enroll',{Code,Name:team,PublicKey:pub});
+  const addr=Address+'/32';
   assert.equal(target,targets[team]);
+  const port=team==='blue'?env.CTF_BLUE_PORT:env.CTF_GREEN_PORT;
+  assert.equal(Endpoint,'127.0.0.1:'+port);
+  if(desktop) assert.equal(compose('port','--protocol','udp',team+'-ingress','51820'),Endpoint);
   // Deliberately widen only the disposable client's routes. Server policy
   // must still prevent access to the wrong team and the untranslated guest.
-  local(team,'wg','set','wg0','peer',key,'endpoint',team+'-ingress:51820',
+  local(team,'wg','set','wg0','peer',key,'endpoint',desktop?'host.docker.internal:'+port:team+'-ingress:51820',
     'allowed-ips','10.203.0.0/16,10.0.2.15/32');
   shell(team,'ip addr add '+addr+' dev wg0; ip link set wg0 mtu 1380 up; ip route add 10.203.0.0/16 dev wg0; ip route add 10.0.2.15/32 dev wg0');
 }
@@ -89,7 +110,7 @@ try {
     assert.equal(docker('inspect','-f','{{.HostConfig.NetworkMode}}',link),'none');
     assert.equal(compose('exec','-T',team+'-link','ip','route','show','default'),'');
     assert.equal(compose('exec','-T',team+'-link','wg','show','wg0','peers'),'');
-    enroll(team);
+    await enroll(team,host,team==='blue'?blue:green);
   }
   console.log('Two enrolled devices, isolated namespaces, no lab default routes.');
   await host('start',{Minutes:10});
@@ -108,6 +129,23 @@ try {
   assert.equal(read('blue'),first);
   assert.equal(read('green'),second);
   console.log('Distinct guest responses and ICMP. Wrong team, direct IP and disallowed service denied.');
+  const net=async p=>(await p('state')).Networks[0];
+  await sleep(1500);
+  const stats=await net(blue);
+  assert.ok(stats.WebReply && stats.Devices[0].Recent && stats.Devices[0].Mine && stats.Open);
+  await host('isolate',{ID:1});
+  await sleep(2500);
+  assert.equal(read('blue'),'blocked');
+  assert.equal(read('green'),second);
+  await host('restore',{ID:1});
+  assert.equal(await ready('blue'),first);
+  await host('isolate',{ID:0});
+  await sleep(2500);
+  for(const team of ['blue','green']) assert.equal(read(team),'blocked');
+  await host('restore',{ID:0});
+  assert.equal(await ready('green'),second);
+  assert.equal(await ready('blue'),first);
+  console.log('Portal status, team isolation and emergency stop passed.');
   docker('exec','-d',project+'-blue','sh','-c','wget -qO /tmp/stream http://'+targets.blue+'/stream');
   await sleep(1200);
   const size=()=>Number(shell('blue','wc -c </tmp/stream'));
@@ -133,7 +171,8 @@ try {
   assert.notEqual(await ready('blue'),first);
   assert.equal(read('green'),second);
   console.log('Reset replaced only the assigned guest.');
-  admin('blue','revoke','1');
+  await host('revoke',{ID:stats.Devices[0].ID});
+  await sleep(2100);
   assert.equal(read('blue'),'blocked');
   assert.equal(read('green'),second);
   await host('rotate',{ID:2});

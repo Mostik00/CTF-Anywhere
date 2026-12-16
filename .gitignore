@@ -16,6 +16,7 @@ dist/
 *.vmdk
 *.tar
 *.log
+*.conf
 coverage.out
 .env
 .env.*

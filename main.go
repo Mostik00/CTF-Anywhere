@@ -38,6 +38,7 @@ type app struct {
 	uploading    bool
 	networkEpoch map[int]uint64 // non-nil only in the network prototype
 	targets      [2]string
+	links        [2]linkState
 }
 
 func token(n int) string {
@@ -92,6 +93,12 @@ CREATE TABLE IF NOT EXISTS media(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sh
 CREATE TABLE IF NOT EXISTS media_source(id INTEGER PRIMARY KEY CHECK(id=1),kind TEXT,sha TEXT,cpu INTEGER,ram INTEGER);
 CREATE TABLE IF NOT EXISTS vm_resources(id INTEGER PRIMARY KEY CHECK(id=1),cpu INTEGER NOT NULL,ram INTEGER NOT NULL);
 INSERT OR IGNORE INTO vm_resources VALUES(1,1,384);
+CREATE TABLE IF NOT EXISTS network_control(team INTEGER PRIMARY KEY,blocked INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS enrollment(hash TEXT PRIMARY KEY,team INTEGER REFERENCES team(id),expires INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS device(id INTEGER PRIMARY KEY,team INTEGER REFERENCES team(id),slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 3),
+ name TEXT NOT NULL,public TEXT NOT NULL,server TEXT NOT NULL,session TEXT NOT NULL,created INTEGER NOT NULL, revoked INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS active_slot ON device(team,slot) WHERE revoked IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS active_key ON device(public) WHERE revoked IS NULL;
 `
 
 func (a *app) seed() error {
@@ -230,6 +237,9 @@ func main() {
 						log.Fatal(e)
 					}
 					a.targets[i] = cfg.Target
+					if err := a.configureLink(i, cfg); err != nil {
+						log.Fatal(err)
+					}
 				}
 				a.networkEpoch = make(map[int]uint64)
 				go a.maintainNetworks()

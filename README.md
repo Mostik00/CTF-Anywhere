@@ -9,7 +9,7 @@ Host a **Capture the Flag tournament for one or two teams**. Players solve chall
 | **Interactive labs** | All puzzles, three Kali shells per team and a private copy of one VM with graphical and serial consoles | 10 |
 | **Puzzles only** | Three starter puzzles, custom challenges and a Lights out board per team | 3 |
 
-**Testing private team networks?** The separate [WireGuard practice prototype](docs/network.md) lets two teams use their own devices. Device registration is manual. Start a new project for it and leave your existing event unchanged.
+**Testing private team networks?** The separate [WireGuard practice prototype](docs/network.md) lets two teams use their own devices. Organizers issue one-time invitations and players download their own WireGuard profiles. Start a new project for it and leave your existing event unchanged.
 
 > **Local prototype.** Use trusted players and images. The portal listens on this computer only by default. Interactive workers share the host kernel. For a private LAN or VPS, see the [puzzle-only hosting guide](docs/hosting.md#private-lan-or-private-vps).
 

@@ -39,6 +39,17 @@ code {color:var(--ice);font-size:14px;overflow-wrap:anywhere;user-select:all}
 .headline h1 {margin:10px 0}
 #clock {font-size:clamp(22px,3vw,36px)}
 #tools,#console {margin-top:22px}
+#network {margin-top:22px;overflow-wrap:anywhere}
+#network>.strip {justify-content:space-between;margin-top:0}
+.networks {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(335px,100%),1fr));gap:24px}
+.networks article {border-top:1px solid var(--line);min-width:0}
+.network-status {display:flex;flex-wrap:wrap;gap:8px;color:var(--ice);font-size:14px;margin-bottom:14px}
+.network-status span {background:var(--base);padding:6px 10px;border-radius:7px}
+.device {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--line)}
+.device div {min-width:0}
+.warning {color:#ffbda9;border-color:#8d5546}
+#enroll details {margin:16px 0}
+#content li+li {margin-top:12px}
 #tools p {font-size:14px;margin-bottom:0}
 #terminal {overflow:auto;padding:14px;border-radius:12px;background:#090d13;border:1px solid var(--line)}
 #terminal .xterm {width:max-content;min-width:100%}

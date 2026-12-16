@@ -2,7 +2,7 @@
 
 Two teams can each use up to three devices to reach their own copy of a trusted VM. Players can use HTTP on port 80 and ICMP echo. The portal displays the assigned IP during play. Team one is Blue and team two is Green.
 
-**Use this in a new, trusted practice event only.** The prototype uses QEMU software emulation. It has no public tournament security guarantee. The existing interactive mode stays available separately. In network mode there is no hosted Kali workspace or browser console. Organizers register public keys from the host. Self-service enrollment is planned for Phase 2.
+**Use this in a new, trusted practice event only.** The prototype uses QEMU software emulation. It has no public tournament security guarantee. The existing interactive mode stays available separately. In network mode there is no hosted Kali workspace or browser console. Organizers issue one-time invitations in the portal. Each player downloads a separate WireGuard profile.
 
 ## 1. Prepare the host
 
@@ -35,45 +35,30 @@ For a private LAN, configure these settings **before startup** using a dedicated
 
 Keep the portal on loopback behind a [trusted HTTPS proxy](hosting.md#private-lan-or-private-vps). Configure venue DNS, certificates and client isolation before disconnecting internet access. Permit only HTTPS and the two selected UDP ports to the event server from the player network. Confirm the venue allows UDP. Do not expose administration, Docker, QEMU or guest services directly. A split tunnel cannot isolate laptops on the underlying Wi-Fi.
 
-## 2. Create teams and register a device
+## 2. Connect a device
 
-1. Sign in as organizer, create two teams and import a trusted [compatible VM](labs.md#organizer). It must use DHCP on the emulated e1000 interface and support the intended service. The built-in serial sample ISO has no network. A small test ISO is available below.
-2. On the player's computer, create a new WireGuard tunnel. If the player uses a local Kali VM, create the tunnel inside it. Keep the generated private key on that device.
-3. Deliver **only the public key** to the organizer. Confirm the team and device identity in person. Wait a moment for the portal to send the team assignment.
-4. The organizer registers device 1, 2 or 3 on the appropriate link. Replace the example public key below. Use `green-link` for the second team.
+### Organizer
 
-```sh
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml exec -T blue-link /network register 1 PLAYER_PUBLIC_KEY
-```
+1. Sign in using the organizer key, add Blue and Green and import a trusted [compatible VM](labs.md#organizer). It must use DHCP on the emulated e1000 interface and serve HTTP on port 80. The built-in serial ISO has no networking. Use the practice ISO below for a demonstration.
+2. Under **Network management**, select **Create invitation** for the correct team. Share it privately with one player. Send the team's login code separately. Each invitation reserves one of three device slots for ten minutes and can be redeemed once. The organizer cannot retrieve the original invitation after closing the dialog. Use **Cancel invitations** to invalidate that team's unused codes and free the reserved slots.
+3. A gateway must be online to register a device. For a remote event, set `CTF_NET_BIND` to the private LAN address and `CTF_ORIGIN` to the trusted HTTPS portal before startup. Profiles use this IPv4 address and the chosen team UDP port. A loopback profile works only on the host.
 
-The command returns a device address and a peer section. Keep the client's existing `[Interface]` section and private key. Add the address under that section, paste the peer section and append the endpoint. For example, Blue's first device on the host itself would have these settings.
+### Player
 
-```ini
-[Interface]
-PrivateKey = KEEP_THE_LOCAL_DEVICE_KEY
-Address = 10.203.1.2/32
-MTU = 1380
-
-[Peer]
-PublicKey = SERVER_PUBLIC_KEY_FROM_REGISTRATION
-AllowedIPs = 10.203.1.15/32
-Endpoint = 127.0.0.1:51821
-```
-
-For another computer, replace loopback with the organizer's event LAN address. Use the printed values for each device. Green normally uses port 51822 and target `10.203.2.15/32`. Leave DNS and the default route unchanged. Only the assigned lab IP belongs in `AllowedIPs`.
+1. Sign in with the team code. Open **Connect to lab** even while the event is in the lobby. Enter a device name and your one-time invitation.
+2. Select **Register device**, then download the `.conf` file before closing the dialog. Your browser generates the key locally using Web Crypto X25519. Only the public key goes to the portal. Treat the file as a password. Never email it or commit it. If lost, remove the registration and request a new invitation.
+3. Import the file in WireGuard and activate it on the device running your applications. For a local VM, use WireGuard inside that VM. If your browser cannot generate a key, create a tunnel in WireGuard first, choose **Use a key from WireGuard instead** and enter its **public** key. Add the returned settings below your existing private key in that tunnel.
+4. Leave the default route and DNS unchanged. Only your assigned lab IP belongs in `AllowedIPs`. Turn the tunnel off in WireGuard to disconnect temporarily. Signing out of the portal keeps the profile registered. **Remove device** permanently revokes a registration created in the current browser session. An organizer can revoke it from any organizer session.
 
 ## 3. Run and stop practice
 
 Start the event, activate the VPN and select **Start VM** on the team page. Allow the guest OS time to boot. Open the displayed IP in the player's browser using HTTP. The powered-on status indicates a running VM. A working application also needs a DHCP lease and its web service running.
 
-Inspect device slots or revoke one device on the organizer host.
+Watch the separate indicators. A recent VPN handshake means the gateway heard from the device within three minutes. VM power shows the guest process state. A web reply means the gateway saw the guest accept a TCP connection on port 80 during the last 30 seconds. This is a passive observation. Open the site to trigger it. The indicator cannot verify page content.
 
-```sh
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml exec -T blue-link /network status
-docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml exec -T blue-link /network revoke 1
-```
+**Revoke** removes one device. **Isolate team** suspends one team's lab access. **Emergency stop** blocks both teams without stopping the clock or submissions. Lifting the emergency stop preserves individual team restrictions. **Pause** also pauses the event clock. Network changes normally apply on the next one-second heartbeat. If a renewal fails, the kernel closes access after three seconds. A peer change resets the team's tracked connections, so other teammates may need to reconnect.
 
-Status shows enrolled slots, independent of whether a device is currently online. Revocation also clears the team's tracked flows. Other enrolled teammates can reconnect on the next heartbeat. Changing a team code clears its registrations. Ending the event clears both teams. A pause blocks lab traffic while retaining registrations. VM reset discards guest changes and clears the team's old flows.
+Changing a team code clears its registrations, pending invitations and browser sessions. Ending the event removes access for both teams. Resetting a VM discards guest changes and clears old flows. The host command `/network status` inside a link container remains available for diagnostics. The portal replaces the Phase 1 host registration and revocation commands.
 
 Stop the entire practice stack together. Keep the volumes if you need the scores and imported template.
 
@@ -81,7 +66,7 @@ Stop the entire practice stack together. Keep the volumes if you need the scores
 docker compose -p ctfa-practice -f compose.yaml -f compose.labs.yaml -f compose.network.yaml down
 ```
 
-Gateway keys and device registrations live only in memory. After a restart or gateway failure, recreate the complete practice stack, register devices again and update their server public keys. Do not restart a single network component in isolation.
+The event database stores device public keys, registration and revocation times, invitation hashes and isolation settings. Gateway private keys live only in memory. Recreating a gateway changes its identity and invalidates previous profiles. After a gateway failure, recreate the complete practice stack and issue new invitations. Do not restart a single network component in isolation.
 
 ## 4. Verify the prototype
 
@@ -94,16 +79,18 @@ node scripts/network.mjs
 
 The test starts a randomly named project, two Linux guests and two isolated WireGuard clients. The transport networks have no internet route or published UDP ports. It verifies separate guest boot IDs, authorized HTTP and ICMP, denial of other addresses and ports, an active stream during pause, frozen-worker expiry, independent reset, revocation and code rotation. It removes its own containers and volumes. No live event is needed.
 
+On Docker Desktop, also run `node scripts/network.mjs --desktop` to exercise temporary loopback-only UDP bindings through the host. This variant needs Docker Desktop's host forwarding and uses ordinary Docker bridges. Both tests exercise portal enrollment, team isolation and the emergency stop.
+
 To save the same trusted fixture for a manual demonstration, use Node from the project root. This command refuses to overwrite an existing file.
 
 ```sh
 node -e "require('node:fs').writeFileSync('practice.iso',require('node:child_process').execFileSync('docker',['run','--network','none','--rm','ctfa-network-fixture:test'],{maxBuffer:48*1024*1024}),{flag:'wx'})"
 ```
 
-For a venue acceptance test, use two physical player devices with the internet disconnected. Register one per team, open each guest website and compare the boot IDs. Reset Blue and verify only its ID changes. Pause while both refresh, resume and revoke Blue. Confirm Green stays online after the revocation. Record OS, router, UDP port reachability, certificate trust and elapsed time to cutoff. The container test cannot validate a venue router, host port forwarding or physical device onboarding.
+Use the [two-device offline worksheet](venue-test.md) for the physical milestone. Neither Docker test verifies a venue router or two player computers.
 
 ## How isolation works
 
 Each team's ingress creates a kernel WireGuard interface and moves it into its link's network namespace. The encrypted UDP socket stays in ingress. The link has loopback, WireGuard and a private TAP for QEMU, with no default route. Each peer is pinned to one source address. The gateway translates only its assigned target to the guest at `10.0.2.15` and rewrites the source to the local TAP address. This allows replies without a guest default route. There is no shared Ethernet segment between players.
 
-The portal uses one local Unix socket per team to renew access every second during play. Device registration uses a different local socket accessible only inside the gateway. A three-second kernel timeout gates both directions, including established flows. Losing renewals blocks traffic even if the gateway process is frozen. The portal and host administrators remain trusted. Independent authorization, hostile-workload validation and capacity benchmarks are still pending.
+The portal uses one local Unix socket per team to renew access every second during play. The portal sends the desired public keys with the lease. Each gateway checks the target and server identity, validates at most three keys and derives the allowed addresses locally. The link's local status socket is read-only. A three-second kernel timeout gates both directions, including established flows. Losing renewals blocks traffic even if the gateway process is frozen. The portal and host administrators remain trusted. Independent authorization, hostile-workload validation and capacity benchmarks are still pending.

@@ -1,40 +1,21 @@
 package main
 
 import (
-	"crypto/ecdh"
-	"crypto/rand"
-	"encoding/base64"
+	"encoding/hex"
 	"fmt"
+	"github.com/Mostik00/CTF-Anywhere/internal/labnet"
+	"strconv"
 	"strings"
 	"time"
-
-	"github.com/Mostik00/CTF-Anywhere/internal/labnet"
 )
 
 type policy struct{ labnet.Addresses }
-
-func validPeer(s string) bool {
-	b, err := base64.StdEncoding.Strict().DecodeString(s)
-	if err != nil || len(b) != 32 || b[31]&128 != 0 || base64.StdEncoding.EncodeToString(b) != s {
-		return false
-	}
-	curve := ecdh.X25519()
-	pub, err := curve.NewPublicKey(b)
-	if err != nil {
-		return false
-	}
-	private, err := curve.GenerateKey(rand.Reader)
-	if err != nil {
-		return false
-	}
-	_, err = private.ECDH(pub)
-	return err == nil
-}
 
 // Only the exact translated destination may traverse the link. The timeout
 // applies in both directions, including packets in existing connections.
 func (p policy) rules() string {
 	return fmt.Sprintf(`table inet ctfa {
+  counter web {}
   set active {
     type ipv4_addr
     flags timeout
@@ -60,6 +41,7 @@ func (p policy) rules() string {
     ct state invalid drop
     iifname "wg0" oifname "lab0" ip saddr @active ip daddr 10.0.2.15 ct original ip daddr %[1]s ct status dnat ct direction original tcp dport 80 accept
     iifname "wg0" oifname "lab0" ip saddr @active ip daddr 10.0.2.15 ct original ip daddr %[1]s ct status dnat ct direction original icmp type echo-request accept
+    iifname "lab0" oifname "wg0" ip saddr 10.0.2.15 ip daddr @active ct direction reply ct status dnat ct state established tcp sport 80 tcp flags & (syn | ack) == (syn | ack) counter name web
     iifname "lab0" oifname "wg0" ip saddr 10.0.2.15 ip daddr @active ct direction reply ct status dnat ct state established accept
   }
   chain post {
@@ -72,11 +54,14 @@ func (p policy) rules() string {
 
 type gateway struct {
 	policy
-	server       string
-	peers        [3]string
-	owner, epoch string
-	last         time.Time
-	run          func(string, string, ...string) string
+	server  string
+	peers   [3]string
+	owner   string
+	epoch   uint64
+	last    time.Time
+	lastWeb time.Time
+	packets uint64
+	run     func(string, string, ...string) string
 }
 
 func (g *gateway) block() {
@@ -84,6 +69,7 @@ func (g *gateway) block() {
 	// Only this team's network namespace is visible here.
 	g.run("", "conntrack", "-F")
 	g.last = time.Time{}
+	g.lastWeb = time.Time{}
 }
 
 func (g *gateway) forget(i int) {
@@ -93,20 +79,7 @@ func (g *gateway) forget(i int) {
 	}
 }
 
-func (g *gateway) heartbeat(owner, epoch string, open bool, now time.Time) {
-	// Never reuse a flow after a reset, missed lease or membership change.
-	if owner != g.owner || epoch != g.epoch || !g.last.IsZero() && (!open || now.Sub(g.last) >= 3*time.Second) {
-		g.block()
-	}
-	if owner != g.owner {
-		for i := range g.peers {
-			g.forget(i)
-		}
-	}
-	g.owner, g.epoch = owner, epoch
-	if !open || owner == "-" {
-		return
-	}
+func (g *gateway) heartbeat(now time.Time) {
 	active := []string{}
 	for i, k := range g.peers {
 		if k != "" {
@@ -121,36 +94,82 @@ func (g *gateway) heartbeat(owner, epoch string, open bool, now time.Time) {
 	g.last = now
 }
 
-func (g *gateway) admin(args []string) string {
-	if len(args) == 1 && args[0] == "status" {
-		return fmt.Sprintf("server=%s lab=%s/32 devices=%t,%t,%t", g.server, g.Target, g.peers[0] != "", g.peers[1] != "", g.peers[2] != "")
+func (g *gateway) summary() string {
+	return fmt.Sprintf("server=%s lab=%s/32 devices=%t,%t,%t", g.server, g.Target, g.peers[0] != "", g.peers[1] != "", g.peers[2] != "")
+}
+
+// Verify the entire desired set before changing any peer. A new server
+// identity requires fresh enrollment, even with the same event database.
+func (g *gateway) apply(l labnet.Lease, now time.Time) (labnet.Status, bool) {
+	owner, err := hex.DecodeString(l.Owner)
+	age := now.Sub(time.UnixMilli(l.Sent))
+	if l.Target != g.Target || age < 0 || age > time.Second || l.Owner != "-" && (err != nil || len(owner) != 32) {
+		return labnet.Status{}, false
 	}
-	if len(args) < 2 || len(args[1]) != 1 || args[1][0] < '1' || args[1][0] > '3' {
-		return "error: choose device 1, 2 or 3"
+	if l.Server != g.server || l.Owner == "-" {
+		l.Keys = [3]string{}
+		l.Open = false
 	}
-	i := int(args[1][0] - '1')
-	if len(args) == 2 && args[0] == "revoke" {
-		if g.peers[i] != "" {
-			g.block()
-			g.forget(i)
+	if g.peers != l.Keys {
+		seen := map[string]bool{g.server: true}
+		for _, key := range l.Keys {
+			if key == "" {
+				continue
+			}
+			if seen[key] || !labnet.ValidKey(key) {
+				return labnet.Status{}, false
+			}
+			seen[key] = true
 		}
-		return "revoked"
 	}
-	if len(args) != 3 || args[0] != "register" || !validPeer(args[2]) || args[2] == g.server {
-		return "error: expected register <device> <WireGuard public key>"
+	// Never reuse a flow after a reset, missed lease or membership change.
+	if l.Owner != g.owner || l.Keys != g.peers || l.Epoch != g.epoch ||
+		!g.last.IsZero() && (!l.Open || now.Sub(g.last) >= 3*time.Second) {
+		g.block()
+		g.owner, g.epoch = l.Owner, l.Epoch
 	}
-	if g.owner == "" || g.owner == "-" {
-		return "error: wait for a team assignment"
-	}
-	if g.peers[i] != "" && g.peers[i] != args[2] {
-		return "error: revoke the old device first"
-	}
-	for j, k := range g.peers {
-		if j != i && k == args[2] {
-			return "error: duplicate public key"
+	if l.Keys != g.peers {
+		for i := range g.peers {
+			if g.peers[i] != l.Keys[i] {
+				g.forget(i)
+			}
+		}
+		for i, key := range l.Keys {
+			if key != "" && key != g.peers[i] {
+				g.run("", "wg", "set", "wg0", "peer", key, "allowed-ips", g.Clients[i]+"/32")
+				g.peers[i] = key
+			}
 		}
 	}
-	g.run("", "wg", "set", "wg0", "peer", args[2], "allowed-ips", g.Clients[i]+"/32")
-	g.peers[i] = args[2]
-	return fmt.Sprintf("Address = %s/32\n[Peer]\nPublicKey = %s\nAllowedIPs = %s/32", g.Clients[i], g.server, g.Target)
+	if l.Open {
+		g.heartbeat(now)
+	}
+	status := labnet.Status{Server: g.server}
+	if g.peers != [3]string{} {
+		for _, line := range strings.Split(g.run("", "wg", "show", "wg0", "latest-handshakes"), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				continue
+			}
+			for i, key := range g.peers {
+				if key == fields[0] {
+					status.Handshakes[i], _ = strconv.ParseInt(fields[1], 10, 64)
+				}
+			}
+		}
+	}
+	// Observe only the counter of permitted TCP handshake responses. No
+	// active checks from the gateway and no guest content enters the portal.
+	fields := strings.Fields(g.run("", "nft", "list", "counter", "inet", "ctfa", "web"))
+	for i, field := range fields {
+		if field == "packets" && i+1 < len(fields) {
+			n, err := strconv.ParseUint(fields[i+1], 10, 64)
+			if err == nil && n > g.packets && l.Open {
+				g.lastWeb = now
+			}
+			g.packets = n
+		}
+	}
+	status.WebReply = l.Open && now.Sub(g.lastWeb) < 30*time.Second
+	return status, true
 }

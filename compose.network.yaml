@@ -48,6 +48,9 @@ services:
     environment:
       CTF_NETWORK: "1"
       CTF_NET_POOL: ${CTF_NET_POOL:-10.203.0.0/16}
+      CTF_NET_BIND: ${CTF_NET_BIND:-127.0.0.1}
+      CTF_BLUE_PORT: ${CTF_BLUE_PORT:-51821}
+      CTF_GREEN_PORT: ${CTF_GREEN_PORT:-51822}
     volumes: !override
       - event:/data
       - media:/media
