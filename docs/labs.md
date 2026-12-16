@@ -37,12 +37,28 @@ The supported range is 1–2 virtual CPUs and 256–2,048 MiB per guest in 128 M
 
 ## Player
 
-- **Open Kali terminal** starts an individual Bash shell. Up to three sessions share a team's processes and temporary files. Run `lab tools` to see the offline tools. They are installed when the image builds. Team shells run without sudo, package downloads or general network access.
+- **Open Kali terminal** starts an individual Bash shell. Up to three sessions share a team's processes and temporary files. Run `lab tools` to see the offline tools. They are installed when the image builds. Team shells have a private link to their VM, with no sudo, package downloads or internet access.
 - Run `lab` to view the same board as the Lights out challenge. Try `lab 5` to toggle the center and its neighbors. Open the puzzle in the browser when solved.
 - **Start VM** verifies the template and powers on the team's guest. The powered-on indicator means both console sockets exist. The guest OS may still be starting.
 - **Graphical console** shows the guest screen even if COM1 is silent. Click the display to focus the keyboard and mouse. Use **Full screen** if available. **Close display** leaves the guest running. Each team can have one graphical viewer and one serial viewer. The bundled noVNC client connects over the portal's authenticated WebSocket. QEMU listens on a private Unix socket with no published VNC port.
-- **Serial console** attaches one viewer at a time. Press Enter if the guest already printed its prompt. Switch back to Kali and use `lab web /` or `lab web /path` to read an HTTP response from the assigned guest. It displays at most 1 MiB of the response body as terminal text. Guest HTML never runs in the portal. This is a fixed HTTP client, with no general TCP forwarding.
+- **Serial console** attaches one viewer at a time. Press Enter if the guest already printed its prompt. Closing the console leaves the guest running.
 - **Reset VM** starts a fresh copy. **Power off** discards guest changes. Neither affects the shared Kali folder. A browser reconnect opens a new shell. The 64 MiB home directory lasts until the workspace container stops. Save important work before stopping the stack.
+
+### Private guest network
+
+Start the VM, wait for the guest OS to initialize its e1000 adapter, then open Kali. Each team uses an independent copy of the same address space. Kali is `10.0.2.10` on `lab0`. The team's link service reserves `10.0.2.15` for the guest through DHCP. Browser shells expose that address as `$LAB_IP`.
+
+```sh
+echo "$LAB_IP"
+ping -c 3 "$LAB_IP"
+lab web /
+```
+
+The last command requires a web server on guest port 80. It prints the status and up to 1 MiB of body text. Use `curl --max-time 10 "http://$LAB_IP/"` for a standard HTTP client. No VM service is published to the host. Services listening on Kali's private address can also receive traffic from that team's VM.
+
+If ping times out, check the graphical console. The sample ISO has no network stack. A guest OS can be booting, use a different static IP or ignore ICMP. The power indicator and `$LAB_IP` do not confirm guest readiness.
+
+The Docker engine must expose `/dev/net/tun` and permit TAP setup. If setup fails, check the `blue-link` and `green-link` logs. Use puzzle-only mode on unsupported hosts. Stop and start the entire project together so workers rejoin their team's network.
 
 ### Offline Kali tools
 
@@ -59,7 +75,7 @@ For a quick check, run `printf 'SGVsbG8K' | base64 -d`. It prints `Hello`. Keep 
 
 Each team has its own Kali worker (512 MiB, 0.5 CPU), QEMU supervisor (2,560 MiB and two CPUs maximum) and puzzle process. Guest memory is allocated on demand. A temporary disk overlay has a 256 MiB write budget. A full overlay can cause guest I/O errors. Benchmark the host before relying on these limits.
 
-The portal authenticates one-use 15-second console tickets against the session and exact Origin. It routes sessions through fixed, per-team sockets. Kali and QEMU have Docker networking disabled. Only the portal publishes a host port. Each worker has a read-only root filesystem, no Linux capabilities and a process cap. Access control and ticket issuance still share one portal process. There is no independent grant service, hardware isolation guarantee or hostile-workload certification.
+The portal authenticates one-use 15-second console tickets against the session and exact Origin. It routes sessions through fixed, per-team sockets. Only the portal publishes a host port. Kali and QEMU run unprivileged with read-only root filesystems and no Linux capabilities. A separate link service per team has `NET_ADMIN` in its own namespace with no external interface or default route. It creates a TAP device for QEMU. Kali has no access to the device node or raw sockets. The team group can use ICMP echo sockets. Access control and ticket issuance still share one portal process. There is no independent grant service, hardware isolation guarantee or hostile-workload certification.
 
 Pause closes consoles and blocks new player actions. Existing background jobs and guest clocks can keep running. Changing a code signs out that entire team. The VM powers off after the event ends or after approximately 15 seconds without a portal lease. Stopping containers clears temporary files. Do not reuse a project for another event.
 
@@ -67,7 +83,7 @@ If a worker fails, check its health and logs. The first team uses blue, the seco
 
 ```sh
 docker compose -f compose.yaml -f compose.labs.yaml ps
-docker compose -f compose.yaml -f compose.labs.yaml logs --tail 30 blue-vm blue-kali converter
+docker compose -f compose.yaml -f compose.labs.yaml logs --tail 30 blue-link blue-vm blue-kali converter
 ```
 
 For an offline transfer, save all three images with `docker save -o interactive.tar ctf-anywhere:local ctf-anywhere-kali:local ctf-anywhere-vm:local`. Transfer the archive and both Compose files. Run `docker load -i interactive.tar` and use the two-file quick start with `up -d --no-build --wait --pull never`. Event data and private templates are excluded. No signed bundle or backup is implied.

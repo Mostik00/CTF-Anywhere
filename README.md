@@ -6,7 +6,7 @@ Host a private two-team **Capture the Flag** tournament. Give each team a browse
 
 ## Quick start
 
-Install [Docker with Compose](https://docs.docker.com/compose/install/) and use x86-64 Linux containers. The first build downloads dependencies and can take several minutes. After that, play works offline.
+Install [Docker with Compose](https://docs.docker.com/compose/install/) and use x86-64 Linux containers. Interactive labs require a Linux Docker engine with `/dev/net/tun` and private TAP support. The first build downloads dependencies and can take several minutes. After that, play works offline.
 
 ```sh
 git clone https://github.com/Mostik00/CTF-Anywhere.git
@@ -32,10 +32,12 @@ docker compose exec portal /ctf key
 | Three starter puzzles and a shared Lights out board per team | Invite codes and custom text puzzles |
 | Team-specific Lights out flags and one score per solve | Server timer, pause, resume and end |
 | Three Kali sessions per team with shared temporary files | Rotate codes and revoke team sessions |
-| Graphical and serial VM consoles, plus guest HTTP through `lab web /` | One [VM challenge](docs/labs.md) from OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw disk |
+| Graphical and serial VM consoles, plus a private Kali-to-VM link | One [VM challenge](docs/labs.md) from OVA, OVF, VMDK, VDI, ISO, QCOW2 or raw disk |
 | Standings refreshed every four seconds | SQLite storage for teams, submissions that scored and standings |
 
 The starter answers are in the source. Use them for practice. Each team shares one login, so everyone with its code can play as that team.
+
+**Connecting from Kali** — Start a guest that supports DHCP on an e1000 adapter. Once it boots, run `ping -c 3 $LAB_IP` in the browser terminal. Each team has its own copy at `10.0.2.15`. For a guest website, try `lab web /`. The sample ISO only exercises the consoles. See [guest networking](docs/labs.md#private-guest-network).
 
 **Bringing a VM?** Select a single-disk `.ova` on its own, or select the `.ovf` and its matching `.vmdk` or `.vdi` together. The offline converter prepares a QCOW2 template. Choose **VM resources** after import to adjust CPU and RAM for both teams. The default is 1 vCPU and 384 MiB per guest. [Check the image requirements](docs/labs.md#organizer) before uploading.
 
@@ -54,6 +56,6 @@ Pause before stopping to freeze the countdown. Scores and the uploaded template 
 
 The portal routes each team to a separate built-in puzzle process on a private Docker network. Only the portal publishes a port. The application has no Docker socket. These are trusted puzzles built into the project.
 
-The additional Kali and QEMU workers have no external network interfaces. They communicate through fixed per-team Unix sockets. These are shared-kernel containers. Full sandbox enforcement, durable workspaces, production KVM and public hosting remain unverified. [Lab limits and safety](docs/labs.md)
+Each team’s Kali and QEMU workers share a private network namespace with no external interface. A setup service creates the team’s virtual link. The portal uses separate Unix sockets for control and consoles. These are shared-kernel containers. Full sandbox enforcement, durable workspaces, production KVM and public hosting remain unverified. [Lab limits and safety](docs/labs.md)
 
 [Hosting guide](docs/hosting.md) · [Development and roadmap](docs/development.md) · [Report a bug](https://github.com/Mostik00/CTF-Anywhere/issues)

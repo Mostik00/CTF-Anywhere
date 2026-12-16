@@ -8,7 +8,6 @@ import (
 	"net"
 	"os"
 	"os/exec"
-	"time"
 
 	"github.com/creack/pty"
 )
@@ -49,13 +48,13 @@ func bridge(c net.Conn, p io.ReadWriter) {
 func shell(c net.Conn) {
 	cmd := exec.Command("/bin/bash", "--noprofile", "--norc", "-i")
 	cmd.Dir = "/home/team"
-	cmd.Env = []string{"HOME=/home/team", "PATH=/usr/local/bin:/usr/bin:/bin", "TERM=xterm-256color", "LANG=C.UTF-8", "HISTFILE=/dev/null", "PS1=team@kali:\\w$ "}
+	cmd.Env = []string{"HOME=/home/team", "PATH=/usr/local/bin:/usr/bin:/bin", "TERM=xterm-256color", "LANG=C.UTF-8", "HISTFILE=/dev/null", "PS1=team@kali:\\w$ ", "LAB_IP=" + labIP}
 	pt, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 24, Cols: 90})
 	if err != nil {
 		fmt.Fprintln(c, "Cannot open PTY")
 		return
 	}
-	fmt.Fprint(c, "Kali Linux  /  Offline team workspace\r\nRun lab tools for available commands, lab for the board or lab web / for your VM.\r\n")
+	fmt.Fprint(c, "Kali Linux  /  Private team workspace\r\nRun lab tools for commands or lab for the board.\r\nStart your VM and wait for DHCP. Guest "+labIP+"  |  ping -c 3 $LAB_IP  |  lab web /\r\n")
 	bridge(c, pt)
 	pt.Close()
 	_ = cmd.Process.Kill()
@@ -75,14 +74,4 @@ func main() {
 			os.Exit(1)
 		}
 	}
-}
-
-func forward(c net.Conn) {
-	upstream, err := net.DialTimeout("tcp", "127.0.0.1:8080", 2*time.Second)
-	if err != nil {
-		return
-	}
-	defer upstream.Close()
-	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
-	bridge(c, upstream)
 }

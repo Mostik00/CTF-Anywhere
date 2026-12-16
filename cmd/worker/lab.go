@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-// The only upstreams available in the shell are fixed per-team Unix sockets.
+const labIP = "10.0.2.15"
+
 func lab(args []string) error {
 	if len(args) > 0 && args[0] == "tools" {
 		fmt.Println(`Team workspace | Offline tools
@@ -23,20 +24,22 @@ func lab(args []string) error {
   Text & editing   rg, grep, gawk, sed, less, nano, vi, tree
   Archives         7z, zip, unzip, tar, gzip, bzip2, xz, zstd
   Team lab         lab (puzzle board), lab web / (guest HTTP)
+  Private VM       ping -c 3 $LAB_IP, curl http://$LAB_IP/
 
 Try: printf 'SGVsbG8K' | base64 -d
 Files in /home/team are shared by your team until the workspace restarts.
-No sudo, package downloads or general network access.`)
+Only your team's private network is attached. No sudo or internet access.`)
 		return nil
 	}
 	web := len(args) > 0 && args[0] == "web"
-	path := "/board/puzzle"
-	if web {
-		path = "/guest/http"
-	}
 	d := net.Dialer{Timeout: 2 * time.Second}
 	client := http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return d.DialContext(ctx, "unix", path) }}}
+		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if web {
+				return d.DialContext(ctx, "tcp4", labIP+":80")
+			}
+			return d.DialContext(ctx, "unix", "/board/puzzle")
+		}}}
 	if web {
 		uri := "/"
 		if len(args) > 1 {

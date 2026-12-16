@@ -58,7 +58,7 @@ function renderLabs(s, changed) {
         '<button class="ghost" data-action="reset">Reset VM</button><button class="ghost" data-action="shutdown">Power off</button>' :
         '<button data-action="boot">Start VM</button>') : '') +
       '</div><p>' + (s.VMState === 'failed' ? 'Boot failed. Ask the organizer to check the image and VM worker logs.' :
-       'Use the graphical console for the boot screen and keyboard. Serial requires COM1 output. For a guest website, try <kbd>lab web /</kbd> in Kali.') + '</p>' : '');
+       'Your private VM uses <b>10.0.2.15</b> with DHCP. After it boots, try <kbd>ping -c 3 $LAB_IP</kbd> or <kbd>lab web /</kbd> in Kali. The sample ISO has no network.') + '</p>' : '');
 }
 
 function disconnect() {

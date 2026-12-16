@@ -60,17 +60,69 @@ async function command(p,cmd,expect) {
   await p.keyboard.press('Enter');
   await output(p,expect);
 }
-try {
+// Optional end-to-end check with a trusted BIOS guest that accepts DHCP
+// and ICMP. The small generated fixtures only exercise console I/O.
+async function guestNetwork(admin,players,image) {
+  await admin.locator('#import').click();
+  const form=admin.locator('#importLab');
+  await form.locator('input[type=file]').setInputFiles(image,{timeout:120000});
+  for (const [k,v] of Object.entries({Title:'Private link',Body:'Check connectivity',Flag:'OK'})) {
+    await form.locator('[name='+k+']').fill(v);
+  }
+  const saved=admin.waitForResponse(url+'/media',{timeout:1800000});
+  await button(form,'Add VM lab');
+  const response=await saved;
+  assert.equal(response.status(),200,await response.text());
+  await button(admin,'VM resources');
+  await admin.locator('#resources [name=RAM]').selectOption('768');
+  await button(admin,'Save resources');
+  await admin.locator('.assigned').filter({hasText:'768 MiB'}).waitFor();
+  await admin.locator('#start button').click();
+  for(const p of players) {
+    p.setDefaultTimeout(190000);
+    p.on('dialog',d=>d.accept());
+    await button(p,'Start VM');
+    await button(p,'Open Kali terminal');
+    await output(p,'team@kali');
+  }
+  for(const p of players) {
+    await command(p,'for i in {1..40}; do ping -c 1 -W 1 $LAB_IP >/dev/null && break; sleep 3; done; ping -c 3 -W 2 $LAB_IP','3 packets transmitted, 3 received');
+  }
+  const [a,b]=players;
+  await button(a,'Power off');
+  await a.getByText('Start VM',{exact:true}).waitFor();
+  await command(a,'ping -c 1 -W 2 $LAB_IP','100% packet loss');
+  await command(b,'ping -c 2 -W 2 $LAB_IP','2 packets transmitted, 2 received');
+  assert.deepEqual(errors,[]);
+  console.log('Passed guest ping and independent team power-off checks.');
+}
+async function runChecks() {
   compose('up','-d','--no-build','--pull','never','--wait','--wait-timeout','90');
+  const links = {};
+  for (const team of ['blue','green']) {
+    const [link]=JSON.parse(docker('inspect',compose('ps','-q',team+'-link')));
+    assert.equal(link.HostConfig.NetworkMode,'none');
+    assert.deepEqual(link.HostConfig.CapAdd.map(c=>c.replace(/^CAP_/,'')),['NET_ADMIN']);
+    assert.deepEqual(link.Mounts,[]);
+    links[team]=link.Id;
+  }
+  assert.notEqual(links.blue,links.green);
   for (const service of ['blue-kali','green-kali','blue-vm','green-vm','converter']) {
     const [container]=JSON.parse(docker('inspect',compose('ps','-q',service)));
-    assert.equal(container.HostConfig.NetworkMode,'none');
+    const team = service.split('-')[0];
+    assert.equal(container.HostConfig.NetworkMode,service==='converter'?'none':'container:'+links[team]);
+    assert.deepEqual(container.HostConfig.CapDrop,['ALL']);
+    assert.equal(container.HostConfig.CapAdd?.length||0,0);
     assert.equal(container.HostConfig.ReadonlyRootfs,true);
     assert.equal(container.Config.User,'65532:65532');
     assert(!container.Mounts.some(x=>x.Type==='bind'));
     if (service.endsWith('-kali')) {
+      assert.equal(container.HostConfig.Devices?.length||0,0);
+      const routes=compose('exec','-T',service,'cat','/proc/net/route');
+      assert.match(routes,/lab0\s+0002000A\s+00000000/);
+      assert.doesNotMatch(routes,/^\S+\s+00000000\s/m);
       compose('exec','-T',service,'sh','-ec',
-        'for tool in python3 jq sqlite3 bc file strings xxd readelf objdump sha256sum base64 rg grep gawk sed less nano vi tree 7z zip unzip tar gzip bzip2 xz zstd; do command -v "$tool" || exit 1; done');
+        'for tool in ping curl python3 jq sqlite3 bc file strings xxd readelf objdump sha256sum base64 rg grep gawk sed less nano vi tree 7z zip unzip tar gzip bzip2 xz zstd; do command -v "$tool" || exit 1; done');
     }
     if (service === 'converter') assert.deepEqual(container.Mounts.map(m=>m.Destination).sort(),['/guest','/links']);
   }
@@ -82,6 +134,11 @@ try {
     await admin.getByText(name,{exact:true}).waitFor();
   }
   const [a,b]=await Promise.all((await admin.locator('#rank code').allTextContents()).map(login));
+  const option=process.argv.indexOf('--guest');
+  if (option!==-1) {
+    assert(process.argv[option+1],'Pass a trusted bootable image path after --guest');
+    return guestNetwork(admin,[a,b],process.argv[option+1]);
+  }
   const useISO=format==='iso';
   await admin.locator('#import').click();
   const form=admin.locator('#importLab');
@@ -137,6 +194,8 @@ try {
     await output(p,'team@kali');
     await command(p,'cat /etc/os-release','Kali GNU/Linux');
     await command(p,'lab tools','File inspection');
+    await command(p,'echo "guest=$LAB_IP"','guest=10.0.2.15');
+    await command(p,'ping -n -c 1 -W 1 $LAB_IP','100% packet loss');
     await command(p,`python3 -c "from PIL import Image; print(Image.new('RGB',(7,9)).size)"`,'(7, 9)');
   }
   await command(a,'printf SGVsbG8K | base64 -d','Hello');
@@ -225,13 +284,16 @@ try {
   await admin.locator('.assigned').filter({hasText:'1 vCPU · 384 MiB'}).waitFor();
   assert.deepEqual(errors,[]);
   console.log('Passed '+format.toUpperCase()+' boot, serial I/O, reset, power off, pause and browser checks.');
+}
+try {
+  await runChecks();
 } catch (e) {
   if (browser && process.argv.includes('--preview')) {
     const player=browser.contexts()[1]?.pages()[0];
     if (player) await player.screenshot({path:'.tools/display-failure.png'}).catch(()=>{});
   }
   console.error(errors);
-  console.error(compose('logs','--tail','10','blue-vm','blue-kali','blue','portal','converter'));
+  console.error(compose('logs','--tail','10','blue-link','green-link','blue-vm','blue-kali','blue','portal','converter'));
   throw e;
 } finally {
   await browser?.close();

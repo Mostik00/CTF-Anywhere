@@ -48,6 +48,8 @@ node scripts/labs.mjs --vmdk
 node scripts/labs.mjs --vdi
 ```
 
+To check real network traffic, run `node scripts/labs.mjs --guest path/to/guest.qcow2` with a trusted x86 BIOS image that boots in 768 MiB, accepts DHCP on e1000 and answers ICMP. This test imports the image into a disposable event, checks both teams' browser terminals, then powers off one VM and verifies that only the other still responds. The generated fixtures have no network stack.
+
 Each run creates and removes a temporary Compose project. Use at least two CPUs and 4 GiB of Linux memory for the test settings. It signs in as organizer and two teams in headless Chrome, checks shell separation, reconnects, imports a tiny boot fixture and tests graphical keyboard input, framebuffer output, serial I/O, resource changes, reset, power off and pause. The OVA run also checks simultaneous independent displays. No third-party guest OS is included.
 
 The appliance tests use the local VM image to generate disks from the sample boot sector. The OVA fixture includes a stream-optimized VMDK. The OVF fixture tests selecting the companion disk first. The tests also verify the converter's mounts, network mode, scratch cleanup and the displayed source format and hardware metadata.

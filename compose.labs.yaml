@@ -11,6 +11,35 @@ x-worker: &worker
     options:
       max-size: "1m"
       max-file: "2"
+# One TAP and a DHCP-only server inside an otherwise empty network namespace.
+# The shell never gets /dev/net/tun, NET_ADMIN or raw socket privileges.
+x-link: &link
+  <<: *worker
+  image: ctf-anywhere-vm:local
+  user: "0:0"
+  cap_add: [NET_ADMIN]
+  devices: ["/dev/net/tun:/dev/net/tun:rw"]
+  sysctls:
+    net.ipv4.ping_group_range: "65532 65532"
+  mem_limit: 16m
+  cpus: 0.1
+  entrypoint:
+    - /bin/sh
+    - -ec
+    - |
+      ip tuntap add dev lab0 mode tap user 65532
+      ip addr add 10.0.2.10/24 dev lab0
+      ip link set lab0 up
+      exec dnsmasq --no-daemon --conf-file=/dev/null \
+        --pid-file= --port=0 --log-facility=- --interface=lab0 --bind-interfaces \
+        --dhcp-range=10.0.2.0,static,255.255.255.0,1h --dhcp-authoritative \
+        --dhcp-host=52:54:00:12:34:56,10.0.2.15 --dhcp-option=3 --dhcp-option=6 \
+        --dhcp-broadcast --no-ping --leasefile-ro
+  healthcheck:
+    test: ["CMD-SHELL", "ip -4 addr show lab0 | grep -q '10.0.2.10/24'"]
+    interval: 5s
+    timeout: 3s
+    retries: 6
 x-kali: &kali
   <<: *worker
   image: ctf-anywhere-kali:local
@@ -28,6 +57,7 @@ x-kali: &kali
 x-vm: &vm
   <<: *worker
   image: ctf-anywhere-vm:local
+  devices: ["/dev/net/tun:/dev/net/tun:rw"]
   # Up to 2 GiB guest RAM plus 512 MiB for QEMU, display and writes.
   mem_limit: 2560m
   memswap_limit: 2560m
@@ -57,20 +87,34 @@ services:
     environment:
       CTF_BOARD_SOCKET: /board/puzzle
     volumes: [board2:/board]
+  blue-link: *link
+  green-link: *link
   blue-kali:
     <<: *kali
+    network_mode: service:blue-link
+    depends_on:
+      blue-link: {condition: service_healthy}
     build: {context: ., dockerfile: Dockerfile.worker, target: kali}
-    volumes: [kali1:/links, board1:/board:ro, guest1:/guest:ro]
+    volumes: [kali1:/links, board1:/board:ro]
   green-kali:
     <<: *kali
-    volumes: [kali2:/links, board2:/board:ro, guest2:/guest:ro]
+    network_mode: service:green-link
+    depends_on:
+      green-link: {condition: service_healthy}
+    volumes: [kali2:/links, board2:/board:ro]
   blue-vm:
     <<: *vm
+    network_mode: service:blue-link
+    depends_on:
+      blue-link: {condition: service_healthy}
     build: {context: ., dockerfile: Dockerfile.worker, target: vm}
-    volumes: [vm1:/links, guest1:/guest, "media:/media:ro,nocopy"]
+    volumes: [vm1:/links, "media:/media:ro,nocopy"]
   green-vm:
     <<: *vm
-    volumes: [vm2:/links, guest2:/guest, "media:/media:ro,nocopy"]
+    network_mode: service:green-link
+    depends_on:
+      green-link: {condition: service_healthy}
+    volumes: [vm2:/links, "media:/media:ro,nocopy"]
   converter:
     <<: *worker
     image: ctf-anywhere-vm:local
@@ -86,7 +130,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 6
-x-link: &link
+x-shell-volume: &shell-volume
   driver: local
   driver_opts:
     type: tmpfs
@@ -98,9 +142,7 @@ volumes:
   convert-temp: {}
   board1: {}
   board2: {}
-  kali1: *link
-  kali2: *link
+  kali1: *shell-volume
+  kali2: *shell-volume
   vm1: {}
   vm2: {}
-  guest1: {}
-  guest2: {}

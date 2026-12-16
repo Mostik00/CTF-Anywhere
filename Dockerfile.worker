@@ -1,5 +1,6 @@
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS emulator
 RUN apk add --no-cache qemu-system-x86_64 qemu-img
+RUN apk add --no-cache iproute2 dnsmasq
 
 FROM golang:1.26-alpine AS build
 WORKDIR /src
@@ -15,7 +16,7 @@ RUN --mount=type=bind,from=build,source=/etc/ssl/certs/ca-certificates.crt,targe
     && printf 'Acquire::https::CaInfo "/tmp/kali-ca.crt";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/90build \
     && apt-get update --error-on=any \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        7zip bc binutils bzip2 file gawk jq less nano python3 python3-pil ripgrep sqlite3 \
+        7zip bc binutils bzip2 curl file gawk iputils-ping jq less nano python3 python3-pil ripgrep sqlite3 \
         tree unzip vim-tiny xxd xz-utils zip zstd \
     && (command -v 7z || ln -s "$(command -v 7zz)" /usr/local/bin/7z) \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/90build

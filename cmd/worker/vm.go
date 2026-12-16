@@ -80,7 +80,10 @@ func (m *machine) launch(ctx context.Context, done chan struct{}, kind, sha stri
 		"-vnc", "unix:/links/display",
 		"-device", "usb-ehci", "-device", "usb-tablet",
 		"-serial", "unix:/links/serial,server=on,wait=off",
-		"-netdev", "user,id=web,restrict=on,hostfwd=tcp:127.0.0.1:8080-:80", "-device", "e1000,netdev=web",
+		// A direct link to this team's TAP. The link service provides a fixed
+		// lease for this MAC without advertising a gateway or DNS server.
+		"-netdev", "tap,id=team,ifname=lab0,script=no,downscript=no,vhost=off",
+		"-device", "e1000,netdev=team,mac=52:54:00:12:34:56",
 	}
 	if kind == "iso" {
 		args = append(args, "-drive", "file="+path+",format=raw,media=cdrom,readonly=on", "-boot", "d")
@@ -155,7 +158,6 @@ func (m *machine) control(w http.ResponseWriter, r *http.Request) {
 func runVM() {
 	m := &machine{}
 	m.stop()
-	go serve("/guest/http", 8, forward)
 	go func() {
 		for {
 			time.Sleep(time.Second)
