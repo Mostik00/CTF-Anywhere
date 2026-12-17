@@ -2,6 +2,7 @@
 // external VPN listeners, host network configuration or player keys required.
 import {createSocket} from 'node:dgram';
 import {observe} from './network-soak.mjs';
+import {rehearsal} from './portability.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -14,7 +15,9 @@ await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = String(server.address().port);
 await new Promise(r => server.close(r));
 const origin = 'http://127.0.0.1:' + port;
-const env = {...process.env, CTF_PORT:port, CTF_ORIGIN:'', CTF_NET_POOL:'10.203.0.0/16', COMPOSE_PROFILES:''};
+const env = {...process.env, CTF_PORT:port, CTF_ORIGIN:'', CTF_NET_POOL:'10.203.0.0/16', COMPOSE_PROFILES:'',
+  COMPOSE_DISABLE_ENV_FILE:'1'};
+delete env.COMPOSE_ENV_FILES;
 // Optional Docker Desktop check via host forwarding, bound to loopback only.
 const desktop=process.argv.includes('--desktop');
 const limits=process.argv.includes('--limits');
@@ -22,6 +25,10 @@ const recovery=process.argv.includes('--recovery');
 const peers=process.argv.includes('--peers');
 const extended=process.argv.includes('--soak');
 const sample=process.argv.includes('--sample');
+const kit=process.argv.includes('--kit');
+const options=process.argv.slice(2);
+assert.ok(options.every(arg=>['--kit','--desktop','--sample','--soak','--peers','--limits','--recovery'].includes(arg)),
+  'Unknown test option');
 if((extended || sample) && (limits || desktop || (extended && sample))){
   throw Error('Select --sample or --soak alone, with internal transport and standard limits.');
 }
@@ -194,10 +201,13 @@ async function checkRecovery(host,blue,green) {
   return next;
 }
 
+// Verify the kit before any Compose command, including cleanup on failure.
+const report=kit?rehearsal(project,desktop,options):null;
+const iso=kit?await report.prepare(docker):execFileSync('docker',['run','--pull','never','--network','none','--rm','--read-only',
+  '--cap-drop','ALL','ctfa-network-fixture:test'],{maxBuffer:48*1024*1024});
 try {
-  const iso=execFileSync('docker',['run','--pull','never','--network','none','--rm','--read-only',
-    '--cap-drop','ALL','ctfa-network-fixture:test'],{maxBuffer:48*1024*1024});
   compose('up','-d','--no-build','--pull','never','--wait','--wait-timeout','90');
+  report?.stage('enrollment');
   const host=session(),blue=session(),green=session();
   await host('login',{Code:compose('exec','-T','portal','/ctf','key')});
   await host('team',{Name:'Blue'});
@@ -226,6 +236,7 @@ try {
     await enroll(team,host,team==='blue'?blue:green);
   }
   console.log('Two enrolled devices, isolated namespaces, no lab default routes.');
+  report?.stage('guest access and isolation');
   await host('start',{Minutes:extended?270:20});
   await assert.rejects(blue('ticket',{Name:'kali'}),/ticket failed 403/);
   assert.equal((await blue('state')).LabAddress, targets.blue);
@@ -253,9 +264,11 @@ try {
     assert.equal(n.Limits.Connections,Number(env.CTF_TEAM_CONNECTIONS));
   }
   await blue('submit',{ID:-2,Flag:'ok'});
+  report?.stage('workload and peer checks');
   if(peers) await checkPeers(host,blue,first,second);
   if(extended || sample) await observe({project,docker,compose,targets,ids:{blue:first,green:second},read,local,host,extended});
   if(limits) await checkLimits(host,first,second);
+  report?.stage('isolation controls and lease expiry');
   await host('isolate',{ID:1});
   await sleep(2500);
   assert.equal(read('blue'),'blocked');
@@ -290,6 +303,7 @@ try {
   } finally {docker('unpause',gateway);}
   assert.equal(await ready('blue'),first);
   console.log('Pause stopped the stream. Kernel lease expired with frozen worker. Green stayed online.');
+  report?.stage('reset and revocation');
   await blue('reset');
   assert.notEqual(await ready('blue'),first);
   assert.equal(read('green'),second);
@@ -304,11 +318,19 @@ try {
   assert.match(admin('green','status'),/devices=false,false,false/);
   assert.equal(read('green'),'blocked');
   await host('end');
+  const final=await host('state');
+  assert.equal(final.Teams.find(t=>t.ID===1).Score,10);
+  assert.equal(final.Teams.find(t=>t.ID===2).Score,0);
   console.log('Passed device revocation and team-code rotation.');
+  report?.stage('cleanup');
 } catch (err) {
   console.error(compose('logs','--tail','12','blue-link','green-link','blue-ingress','green-ingress','blue-vm','green-vm'));
   throw err;
 } finally {
-  for(const id of clients) docker('rm','-f',id);
-  compose('down','--volumes','--timeout','2');
+  try {
+    if(clients.length) docker('rm','-f',...clients);
+  } finally {
+    compose('down','--volumes','--timeout','2');
+  }
 }
+report?.stage('complete');

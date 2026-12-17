@@ -14,11 +14,12 @@ go vet ./...
 go test ./...
 node --check web/app.js
 node scripts/check-modes.mjs
+node --test scripts/portability.test.mjs
 docker compose build portal
 node scripts/smoke.mjs
 ```
 
-Use Node 24 for the last checks. The mode check renders all Compose profiles, verifies both practice launch paths match and checks for unexpected shell workers, mounts and port bindings. The smoke test creates a uniquely named temporary Docker project on a free loopback port, runs a two-team puzzle event, restarts the portal and removes its test containers and volume. See [practice tests](network.md#4-verify-the-prototype) for the actual WireGuard and VM checks.
+Use Node 24 for the last checks. The mode check renders all Compose profiles, verifies both practice launch paths match and checks for unexpected shell workers, mounts and port bindings. The portability tests exercise kit verification, engine requirements and image fingerprints without Docker. The smoke test creates a uniquely named temporary Docker project on a free loopback port, runs a two-team puzzle event, restarts the portal and removes its test containers and volume. See [practice tests](network.md#4-verify-the-prototype) and the [offline rehearsal](portability.md) for the actual WireGuard and VM checks.
 
 ## How it works
 

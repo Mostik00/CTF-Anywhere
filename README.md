@@ -23,6 +23,8 @@ Host a **Capture the Flag event for one or two teams**. Play puzzles in a browse
 
 The first build needs internet access. For a disconnected venue, prepare the [offline practice kit](docs/offline.md) or [transfer puzzles only](docs/hosting.md#offline-transfer). VMs use software emulation. Keep practice private and use trusted images and players.
 
+**Testing a new computer?** After verifying and loading the offline kit, run `node scripts/network.mjs --kit` inside its folder. The [host rehearsal](docs/portability.md) runs a temporary two-team event and saves a report. It requires Node 24.
+
 ## Quick start
 
 Already have a running event? [Find its key](#find-the-organizer-key) before starting another project.

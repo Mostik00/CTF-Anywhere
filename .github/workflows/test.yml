@@ -24,6 +24,8 @@ jobs:
       - run: node --check scripts/network.mjs && node --check web/network.js
       - run: node --check scripts/check-kvm.mjs && node --check scripts/network-soak.mjs
       - run: node --check scripts/export-practice.mjs
+      - name: Check offline kit contents and host requirements
+        run: node --test scripts/portability.test.mjs
       - name: Check deployment modes and practice isolation
         run: node scripts/check-modes.mjs
       - run: docker compose build portal

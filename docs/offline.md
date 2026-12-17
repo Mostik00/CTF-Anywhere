@@ -12,21 +12,25 @@ docker build -t ctfa-network-fixture:test scripts/network-fixture
 node scripts/export-practice.mjs
 ```
 
-Copy the entire newly printed folder to a clean directory on the destination. An incomplete export lacks `SHA256SUMS`. The kit includes four Compose files, guides, `practice.iso` and `images.tar`. It excludes Kali images, event volumes, local settings, profiles, organizer keys and uploaded media. Keep the included Compose files together. Use only the practice entry point.
+Keep the printed SHA-256 of `SHA256SUMS` separately through a trusted channel. Copy the entire new folder into a clean directory on the destination. It contains Compose files, guides, rehearsal scripts, runtime fingerprints, `practice.iso` and `images.tar`. It excludes Kali images, event volumes, settings, profiles, organizer keys and uploaded media. Install Node 24 on the destination before disconnecting if you want the automated rehearsal.
 
 ## Verify on the destination
 
-Compare the checksum list against the trusted copy. The checksums detect transfer errors. This kit is unsigned. Run one of the following checks in the copied folder.
+This kit is unsigned. Before running copied scripts or loading images, use the trusted instructions below and replace `TRUSTED_HASH` with the 64-character value from the exporter. Stop on any error. Run in the copied folder.
 
 **Linux**
 
 ```sh
-sha256sum -c SHA256SUMS
+echo 'TRUSTED_HASH  SHA256SUMS' | sha256sum -c - && sha256sum -c SHA256SUMS
 ```
 
 **PowerShell**
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath SHA256SUMS).Hash -ne 'TRUSTED_HASH') {
+  throw 'Untrusted checksum list'
+}
 Get-Content -LiteralPath SHA256SUMS | ForEach-Object {
   $hash, $file = $_ -split '  ', 2
   if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file -ErrorAction Stop).Hash -ne $hash) {
@@ -35,12 +39,25 @@ Get-Content -LiteralPath SHA256SUMS | ForEach-Object {
 }
 ```
 
-## Start without downloading
+## Load and rehearse
 
-Stop if verification fails. Loading the archive sets the local practice image tags. Use a host with no conflicting event. Adjust [ports and LAN settings](network.md#local-and-venue-settings) first. The default bindings are local only.
+Loading the archive sets the local practice image tags. Use a host with no conflicting event.
 
 ```sh
 docker image load -i images.tar
+```
+
+Run the [host rehearsal](portability.md) before the event. This creates a disposable two-team event using the bundled ISO. It writes a JSON report in `dist/` and removes the test containers and volumes.
+
+```sh
+node scripts/network.mjs --kit
+```
+
+## Start without downloading
+
+Adjust [ports and LAN settings](network.md#local-and-venue-settings) first. The default bindings are local only.
+
+```sh
 docker compose -p ctfa-practice -f compose.practice.yaml up -d --no-build --pull never --wait
 docker compose -p ctfa-practice -f compose.practice.yaml exec -T portal /ctf key
 ```
